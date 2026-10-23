@@ -148,7 +148,7 @@ struct MarketFeeds: Sendable {
         components?.queryItems = [
             URLQueryItem(name: "title", value: query.keyword),
             URLQueryItem(name: "page", value: "0"),
-            URLQueryItem(name: "size", value: "12")
+            URLQueryItem(name: "size", value: "7")
         ]
         guard let url = components?.url else { return ([], "Fanatics is unavailable right now.") }
         var request = URLRequest(url: url)
@@ -188,7 +188,7 @@ struct MarketFeeds: Sendable {
                 url: link
             )
         }
-        return (Array(sales.prefix(6)), nil)
+        return (Array(sales.prefix(7)), nil)
     }
 
     private func goldinSales(_ query: PreviewQuery) async -> (sales: [AuctionSale], note: String?) {
@@ -196,7 +196,7 @@ struct MarketFeeds: Sendable {
             "search": [
                 "queryType": "Ending_Soonest",
                 "keyword": query.keyword,
-                "size": 8,
+                "size": 7,
                 "from": 0,
                 "show_only": "Sold"
             ]
@@ -245,7 +245,7 @@ struct MarketFeeds: Sendable {
                 url: link
             )
         }
-        return (Array(sales.prefix(6)), nil)
+        return (Array(sales.prefix(7)), nil)
     }
 
     private func data(for request: URLRequest) async -> Data? {

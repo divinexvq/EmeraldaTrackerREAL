@@ -37,6 +37,31 @@ enum ConditionPrice {
     }
 }
 
+enum SlabGrade: String, CaseIterable, Identifiable {
+    case raw = "Raw"
+    case psa10 = "PSA 10"
+    case psa9 = "PSA 9"
+    case psa8 = "PSA 8"
+    case psa7 = "PSA 7"
+    case psa6 = "PSA 6"
+    case psa5 = "PSA 5"
+    case psa4 = "PSA 4"
+    case psa3 = "PSA 3"
+    case psa2 = "PSA 2"
+    case psa1 = "PSA 1"
+
+    var id: String { rawValue }
+
+    var isPSA10: Bool { self == .psa10 }
+
+    var stored: String? { self == .raw ? nil : rawValue }
+
+    static func resolve(_ raw: String?) -> SlabGrade {
+        guard let raw, let match = SlabGrade(rawValue: raw) else { return .raw }
+        return match
+    }
+}
+
 struct CardCollection: Codable, Identifiable, Hashable {
     var id: UUID
     var name: String
@@ -71,6 +96,7 @@ struct Lot: Codable, Identifiable, Hashable {
     var priceOverride: Double?
     var listPrice: Double?
     var condition: String?
+    var grade: String? = nil
 
     var numberLabel: String {
         if let printedTotal, printedTotal > 0 {
@@ -100,6 +126,7 @@ struct SaleRecord: Codable, Identifiable, Hashable {
     var notes: String
     var showID: UUID?
     var condition: String? = nil
+    var grade: String? = nil
 
     var revenue: Double { unitPrice * Double(quantity) }
     var cost: Double { unitCost * Double(quantity) }
@@ -491,5 +518,132 @@ enum Money {
 
     static func eur(_ value: Double) -> String {
         value.formatted(.currency(code: "EUR"))
+    }
+}
+
+extension Lot {
+    enum CodingKeys: String, CodingKey {
+        case id, collectionID, cardID, name, setName, setID, number, printedTotal, rarity
+        case imageSmall, imageLarge, variant, quantity, averageCost, acquiredAt, notes
+        case marketPrice, lowPrice, midPrice, highPrice, priceUpdatedAt, tcgplayerURL
+        case cardmarketTrend, priceOverride, listPrice, condition, grade
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        collectionID = try container.decode(UUID.self, forKey: .collectionID)
+        cardID = try container.decode(String.self, forKey: .cardID)
+        name = try container.decode(String.self, forKey: .name)
+        setName = try container.decode(String.self, forKey: .setName)
+        setID = try container.decode(String.self, forKey: .setID)
+        number = try container.decode(String.self, forKey: .number)
+        printedTotal = try container.decodeIfPresent(Int.self, forKey: .printedTotal)
+        rarity = try container.decode(String.self, forKey: .rarity)
+        imageSmall = try container.decode(String.self, forKey: .imageSmall)
+        imageLarge = try container.decode(String.self, forKey: .imageLarge)
+        variant = try container.decode(String.self, forKey: .variant)
+        quantity = try container.decode(Int.self, forKey: .quantity)
+        averageCost = try container.decode(Double.self, forKey: .averageCost)
+        acquiredAt = try container.decode(Date.self, forKey: .acquiredAt)
+        notes = try container.decode(String.self, forKey: .notes)
+        marketPrice = try container.decodeIfPresent(Double.self, forKey: .marketPrice)
+        lowPrice = try container.decodeIfPresent(Double.self, forKey: .lowPrice)
+        midPrice = try container.decodeIfPresent(Double.self, forKey: .midPrice)
+        highPrice = try container.decodeIfPresent(Double.self, forKey: .highPrice)
+        priceUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .priceUpdatedAt)
+        tcgplayerURL = try container.decodeIfPresent(String.self, forKey: .tcgplayerURL)
+        cardmarketTrend = try container.decodeIfPresent(Double.self, forKey: .cardmarketTrend)
+        priceOverride = try container.decodeIfPresent(Double.self, forKey: .priceOverride)
+        listPrice = try container.decodeIfPresent(Double.self, forKey: .listPrice)
+        condition = try container.decodeIfPresent(String.self, forKey: .condition)
+        grade = try container.decodeIfPresent(String.self, forKey: .grade)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(collectionID, forKey: .collectionID)
+        try container.encode(cardID, forKey: .cardID)
+        try container.encode(name, forKey: .name)
+        try container.encode(setName, forKey: .setName)
+        try container.encode(setID, forKey: .setID)
+        try container.encode(number, forKey: .number)
+        try container.encodeIfPresent(printedTotal, forKey: .printedTotal)
+        try container.encode(rarity, forKey: .rarity)
+        try container.encode(imageSmall, forKey: .imageSmall)
+        try container.encode(imageLarge, forKey: .imageLarge)
+        try container.encode(variant, forKey: .variant)
+        try container.encode(quantity, forKey: .quantity)
+        try container.encode(averageCost, forKey: .averageCost)
+        try container.encode(acquiredAt, forKey: .acquiredAt)
+        try container.encode(notes, forKey: .notes)
+        try container.encodeIfPresent(marketPrice, forKey: .marketPrice)
+        try container.encodeIfPresent(lowPrice, forKey: .lowPrice)
+        try container.encodeIfPresent(midPrice, forKey: .midPrice)
+        try container.encodeIfPresent(highPrice, forKey: .highPrice)
+        try container.encodeIfPresent(priceUpdatedAt, forKey: .priceUpdatedAt)
+        try container.encodeIfPresent(tcgplayerURL, forKey: .tcgplayerURL)
+        try container.encodeIfPresent(cardmarketTrend, forKey: .cardmarketTrend)
+        try container.encodeIfPresent(priceOverride, forKey: .priceOverride)
+        try container.encodeIfPresent(listPrice, forKey: .listPrice)
+        try container.encodeIfPresent(condition, forKey: .condition)
+        try container.encodeIfPresent(grade, forKey: .grade)
+    }
+}
+
+extension SaleRecord {
+    enum CodingKeys: String, CodingKey {
+        case id, lotID, collectionID, collectionName, cardID, name, setName, number, printedTotal
+        case imageSmall, variant, quantity, unitCost, unitPrice, marketPrice, soldAt, notes
+        case showID, condition, grade
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        lotID = try container.decodeIfPresent(UUID.self, forKey: .lotID)
+        collectionID = try container.decodeIfPresent(UUID.self, forKey: .collectionID)
+        collectionName = try container.decode(String.self, forKey: .collectionName)
+        cardID = try container.decode(String.self, forKey: .cardID)
+        name = try container.decode(String.self, forKey: .name)
+        setName = try container.decode(String.self, forKey: .setName)
+        number = try container.decode(String.self, forKey: .number)
+        printedTotal = try container.decodeIfPresent(Int.self, forKey: .printedTotal)
+        imageSmall = try container.decode(String.self, forKey: .imageSmall)
+        variant = try container.decode(String.self, forKey: .variant)
+        quantity = try container.decode(Int.self, forKey: .quantity)
+        unitCost = try container.decode(Double.self, forKey: .unitCost)
+        unitPrice = try container.decode(Double.self, forKey: .unitPrice)
+        marketPrice = try container.decodeIfPresent(Double.self, forKey: .marketPrice)
+        soldAt = try container.decode(Date.self, forKey: .soldAt)
+        notes = try container.decode(String.self, forKey: .notes)
+        showID = try container.decodeIfPresent(UUID.self, forKey: .showID)
+        condition = try container.decodeIfPresent(String.self, forKey: .condition)
+        grade = try container.decodeIfPresent(String.self, forKey: .grade)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encodeIfPresent(lotID, forKey: .lotID)
+        try container.encodeIfPresent(collectionID, forKey: .collectionID)
+        try container.encode(collectionName, forKey: .collectionName)
+        try container.encode(cardID, forKey: .cardID)
+        try container.encode(name, forKey: .name)
+        try container.encode(setName, forKey: .setName)
+        try container.encode(number, forKey: .number)
+        try container.encodeIfPresent(printedTotal, forKey: .printedTotal)
+        try container.encode(imageSmall, forKey: .imageSmall)
+        try container.encode(variant, forKey: .variant)
+        try container.encode(quantity, forKey: .quantity)
+        try container.encode(unitCost, forKey: .unitCost)
+        try container.encode(unitPrice, forKey: .unitPrice)
+        try container.encodeIfPresent(marketPrice, forKey: .marketPrice)
+        try container.encode(soldAt, forKey: .soldAt)
+        try container.encode(notes, forKey: .notes)
+        try container.encodeIfPresent(showID, forKey: .showID)
+        try container.encodeIfPresent(condition, forKey: .condition)
+        try container.encodeIfPresent(grade, forKey: .grade)
     }
 }

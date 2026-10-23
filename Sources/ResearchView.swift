@@ -109,7 +109,7 @@ struct ResearchView: View {
             } else {
                 List(selection: $session.selectedCardID) {
                     ForEach(session.results) { card in
-                        resultRow(card)
+                        researchRow(card)
                             .tag(card.id)
                             .listRowInsets(EdgeInsets(top: 3, leading: 20, bottom: 3, trailing: 20))
                             .listRowSeparator(.hidden)
@@ -152,7 +152,7 @@ struct ResearchView: View {
 
     private var researchSubtitle: String {
         if session.tradeOpen {
-            return "Search for the cards you are receiving. In the trade column, also choose what you are giving from your collection."
+            return "Select a result to take that card. Switch to Inventory and choose Give this for the cards you are giving. This trade stays open until you cancel or save."
         }
         if session.bundleOpen {
             return "Add each card to the bundle. Its cost is its share of the bundle’s TCGPlayer market value, multiplied by what you paid."
@@ -161,17 +161,37 @@ struct ResearchView: View {
     }
 
     private var addTitle: String {
-        if session.tradeOpen { return "Add to trade" }
+        if session.tradeOpen { return "Take this" }
         if session.bundleOpen { return "Add to bundle" }
         return "Add"
     }
 
-    private func resultRow(_ card: RemoteCard) -> some View {
+    @ViewBuilder
+    private func researchRow(_ card: RemoteCard) -> some View {
+        if session.tradeOpen {
+            Button {
+                session.addToTrade(card)
+            } label: {
+                resultRow(card, embeddedAction: false)
+            }
+            .buttonStyle(.plain)
+        } else {
+            resultRow(card, embeddedAction: true)
+        }
+    }
+
+    private func resultRow(_ card: RemoteCard, embeddedAction: Bool) -> some View {
         let selected = session.selectedCardID == card.id
+        let taking = session.tradeLines.contains { $0.card.id == card.id }
         let variant = VariantName.preferred(in: card.priceMap, rarity: card.rarity)
         let price = variant.flatMap { card.priceMap[$0]?.best }
         let owned = library.lots.filter { $0.cardID == card.id }.reduce(0) { $0 + $1.quantity }
         return HStack(spacing: 12) {
+            if session.tradeOpen {
+                Image(systemName: taking ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 16))
+                    .foregroundStyle(taking ? Theme.gold : Theme.faint)
+            }
             CardThumb(urlString: card.images?.small, width: 42)
             VStack(alignment: .leading, spacing: 3) {
                 Text(card.name)
@@ -200,20 +220,33 @@ struct ResearchView: View {
                 }
             }
             .frame(width: 120, alignment: .trailing)
-            Button(addTitle) {
-                if session.tradeOpen {
-                    session.addToTrade(card)
-                } else if session.bundleOpen {
-                    session.addToBundle(card)
-                } else {
-                    session.beginAdd(card)
+            if embeddedAction {
+                Button(addTitle) {
+                    if session.bundleOpen {
+                        session.addToBundle(card)
+                    } else {
+                        session.beginAdd(card)
+                    }
                 }
+                .buttonStyle(GoldButtonStyle())
+            } else {
+                Text("Take this")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Theme.gold)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            .buttonStyle(GoldButtonStyle())
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
-        .background(selected ? Theme.goldDim : Color.clear)
+        .background(selected || taking ? Theme.goldDim : Color.clear)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(taking ? Theme.gold.opacity(0.75) : Color.clear, lineWidth: 1)
+        )
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(Rectangle())
     }
 }

@@ -157,7 +157,7 @@ struct SellBundleSheet: View {
         let published = session.price(for: lot)?.market
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                CardThumb(urlString: lot.imageSmall, width: 36)
+                CardThumb(urlString: lot.imageSmall, width: 36, grade: lot.grade)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lot.name)
                         .font(.system(size: 13, weight: .semibold))

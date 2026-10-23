@@ -129,6 +129,13 @@ final class SessionCookies {
             ebayStatus = "Those cookies could not be saved."
             return false
         }
+        let names = Set(await BrowserCookies.installedNames(domainContains: australian ? "ebay.com.au" : "ebay.com"))
+        let missing = ["ebay", "nonsession", "ebaysid"].filter { !names.contains($0) }
+        guard missing.isEmpty else {
+            ebayStatus = "The sign-in cookies were not saved. Copy the whole Cookie row again."
+            return false
+        }
+        EbaySoldSearch.shared.cancelSignIn()
         revision += 1
         ebayStatus = australian
             ? "Saved \(saved) eBay Australia cookies on this Mac."

@@ -57,7 +57,11 @@ private struct LotInspector: View {
                 }
                 HStack {
                     Spacer()
-                    CardThumb(urlString: lot.imageLarge.isEmpty ? lot.imageSmall : lot.imageLarge, width: 180)
+                    CardThumb(
+                        urlString: lot.imageLarge.isEmpty ? lot.imageSmall : lot.imageLarge,
+                        width: 180,
+                        grade: lot.grade
+                    )
                     Spacer()
                 }
                 Text(lot.name)
@@ -77,15 +81,25 @@ private struct LotInspector: View {
                 }
                 .pickerStyle(.menu)
 
-                Picker("Condition", selection: Binding(
-                    get: { CardCondition.resolve(lot.condition) },
-                    set: { library.setCondition(id: lot.id, condition: $0) }
+                Picker("Grade", selection: Binding(
+                    get: { SlabGrade.resolve(lot.grade) },
+                    set: { library.setGrade(id: lot.id, grade: $0) }
                 )) {
-                    ForEach(CardCondition.allCases) { condition in
-                        Text(condition.shortName).tag(condition)
+                    ForEach(SlabGrade.allCases) { grade in
+                        Text(grade.rawValue).tag(grade)
                     }
                 }
-                .pickerStyle(.segmented)
+                if SlabGrade.resolve(lot.grade) == .raw {
+                    Picker("Condition", selection: Binding(
+                        get: { CardCondition.resolve(lot.condition) },
+                        set: { library.setCondition(id: lot.id, condition: $0) }
+                    )) {
+                        ForEach(CardCondition.allCases) { condition in
+                            Text(condition.shortName).tag(condition)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
 
                 statLine("On hand", "\(lot.quantity)")
                 HStack {
@@ -103,9 +117,31 @@ private struct LotInspector: View {
                     .frame(width: 110)
                 }
                 .font(.system(size: 13))
-                statLine(marketLabel(lot), market.map(Money.usd) ?? "Not loaded")
-                if CardCondition.resolve(lot.condition) != .nearMint {
-                    Text(conditionNote(lot))
+                if SlabGrade.resolve(lot.grade) == .raw {
+                    statLine(marketLabel(lot), market.map(Money.usd) ?? "Not loaded")
+                    if CardCondition.resolve(lot.condition) != .nearMint {
+                        Text(conditionNote(lot))
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.faint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    HStack {
+                        Text(marketLabel(lot))
+                            .foregroundStyle(Theme.muted)
+                        Spacer()
+                        CurrencyAmountField(
+                            title: "Current market",
+                            usd: Binding(
+                                get: { lot.priceOverride ?? lot.marketPrice ?? 0 },
+                                set: { library.setManualMarket(id: lot.id, price: $0) }
+                            ),
+                            alignment: .trailing
+                        )
+                        .frame(width: 110)
+                    }
+                    .font(.system(size: 13))
+                    Text("Type the current market for this slab. TCGPlayer does not price PSA grades, so this stays until you change it.")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.faint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -119,7 +155,7 @@ private struct LotInspector: View {
                     GainText(amount: PortfolioMath.gainAmount(lot, quote: quote), ratio: PortfolioMath.gainRatio(lot, quote: quote))
                 }
                 .font(.system(size: 13))
-                if remote == nil {
+                if remote == nil, SlabGrade.resolve(lot.grade) == .raw {
                     Text("Market price loads from TCGPlayer when this card is fetched. It is not kept in the library.")
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.faint)
@@ -137,27 +173,29 @@ private struct LotInspector: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Theme.down)
 
-                Button(session.isRefreshing ? "Refreshing…" : "Refresh this price") {
-                    Task { await session.refreshCard(id: lot.cardID, using: library) }
-                }
-                .buttonStyle(QuietButtonStyle())
-                .disabled(session.isRefreshing)
-
-                Toggle("Use my price instead of market", isOn: Binding(
-                    get: { lot.priceOverride != nil },
-                    set: { enabled in
-                        if enabled {
-                            library.setOverride(id: lot.id, price: quote?.best ?? lot.averageCost)
-                        } else {
-                            library.setOverride(id: lot.id, price: nil)
-                        }
+                if SlabGrade.resolve(lot.grade) == .raw {
+                    Button(session.isRefreshing ? "Refreshing…" : "Refresh this price") {
+                        Task { await session.refreshCard(id: lot.cardID, using: library) }
                     }
-                ))
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.muted)
-                .tint(Theme.gold)
+                    .buttonStyle(QuietButtonStyle())
+                    .disabled(session.isRefreshing)
 
-                if lot.priceOverride != nil {
+                    Toggle("Use my price instead of market", isOn: Binding(
+                        get: { lot.priceOverride != nil },
+                        set: { enabled in
+                            if enabled {
+                                library.setOverride(id: lot.id, price: quote?.best ?? lot.averageCost)
+                            } else {
+                                library.setOverride(id: lot.id, price: nil)
+                            }
+                        }
+                    ))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                    .tint(Theme.gold)
+                }
+
+                if SlabGrade.resolve(lot.grade) == .raw, lot.priceOverride != nil {
                     CurrencyAmountField(
                         title: "Your price",
                         usd: Binding(
@@ -209,6 +247,8 @@ private struct LotInspector: View {
                             }
                         }
                     }
+                } else if SlabGrade.resolve(lot.grade) != .raw {
+                    EmptyView()
                 } else if let priceMessage {
                     Text(priceMessage)
                         .font(.system(size: 13))
@@ -265,8 +305,9 @@ private struct LotInspector: View {
             notes = lot.notes
             addCost = lot.averageCost
         }
-        .task(id: "\(lot.cardID)|\(lot.condition ?? "NM")|\(lot.marketPrice == nil)") {
+        .task(id: "\(lot.cardID)|\(lot.condition ?? "NM")|\(lot.grade ?? "Raw")|\(lot.marketPrice == nil)") {
             priceMessage = nil
+            guard SlabGrade.resolve(lot.grade) == .raw else { return }
             guard (lot.marketPrice ?? 0) <= 0 else { return }
             await session.ensureCard(id: lot.cardID, using: library)
             let stored = library.lots.first { $0.id == lot.id }?.marketPrice ?? 0
@@ -277,6 +318,8 @@ private struct LotInspector: View {
     }
 
     private func marketLabel(_ lot: Lot) -> String {
+        let grade = SlabGrade.resolve(lot.grade)
+        if grade != .raw { return "Market · \(grade.rawValue)" }
         let condition = CardCondition.resolve(lot.condition)
         return condition == .nearMint ? "Market" : "Market · \(condition.shortName)"
     }
@@ -479,13 +522,13 @@ private struct SaleInspector: View {
                 }
                 HStack {
                     Spacer()
-                    CardThumb(urlString: sale.imageSmall, width: 160)
+                    CardThumb(urlString: sale.imageSmall, width: 160, grade: sale.grade)
                     Spacer()
                 }
                 Text(sale.name)
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("\(sale.setName) · \(sale.numberLabel) · \(VariantName.display(sale.variant))")
+                Text(saleSubtitle(sale))
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
                 Text(sale.soldAt.formatted(date: .abbreviated, time: .shortened))
@@ -534,6 +577,12 @@ private struct SaleInspector: View {
         } message: {
             Text("The copies go back on the shelf at the original cost, and this sale is removed from history.")
         }
+    }
+
+    private func saleSubtitle(_ sale: SaleRecord) -> String {
+        var parts = [sale.setName, sale.numberLabel, VariantName.display(sale.variant)]
+        if let grade = sale.grade, !grade.isEmpty { parts.append(grade) }
+        return parts.joined(separator: " · ")
     }
 
     private func line(_ label: String, _ value: String) -> some View {
@@ -616,6 +665,10 @@ private struct CardPreviewSection: View {
     @State private var ebayNeedsSignIn = false
     @State private var showEbaySignIn = false
     @State private var slab: SlabFilter = .raw
+    @State private var soldLimit = 10
+    @State private var loadingMore = false
+    @State private var ebayExhausted = false
+    @State private var soldGeneration = 0
 
     var body: some View {
         let _ = CurrencyStore.shared.displayCode
@@ -674,34 +727,60 @@ private struct CardPreviewSection: View {
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if loading || ebayLoading {
+                if shownSales.isEmpty && (loading || ebayLoading) {
                     Text("Loading sold listings…")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.muted)
-                } else if visibleSales.isEmpty && !ebayNeedsSignIn {
+                } else if shownSales.isEmpty && !ebayNeedsSignIn {
                     Text(emptySales)
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                } else if !visibleSales.isEmpty {
-                    ForEach(visibleSales) { sale in
+                    if !loading && !ebayLoading && !ebayExhausted {
+                        SoldScrollSentinel(onEnter: loadMoreSolds)
+                            .frame(height: 24)
+                    }
+                } else if !shownSales.isEmpty {
+                    ForEach(shownSales) { sale in
                         SoldCompRow(sale: sale)
+                    }
+                    if loadingMore || ebayLoading {
+                        Text("Loading more solds…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    if !loading && !ebayLoading && (visibleSales.count > soldLimit || !ebayExhausted) {
+                        SoldScrollSentinel(onEnter: loadMoreSolds)
+                            .frame(height: 24)
                     }
                 }
             }
         }
         .task(id: taskID) {
             loading = true
-            ebayLoading = true
-            ebayNeedsSignIn = false
             async let loaded = MarketFeeds().load(query)
-            async let ebay = EbaySoldSearch.shared.fetch(keyword: query.keyword, cardName: query.name)
             report = await loaded
             loading = false
             session.conditionCache[query.productID] = report.conditions
             session.rememberInventoryQuotes(using: library, cardIDs: [query.productID])
             library.captureSnapshot()
-            let ebayResult = await ebay
+        }
+        .task(id: soldTaskID) {
+            soldGeneration += 1
+            let generation = soldGeneration
+            ebayLoading = true
+            ebayNeedsSignIn = false
+            soldLimit = 10
+            loadingMore = false
+            ebayExhausted = false
+            ebaySales = []
+            let ebayResult = await EbaySoldSearch.shared.fetch(
+                keyword: query.keyword,
+                cardName: query.name,
+                slab: slab.rawValue,
+                limit: 10
+            )
+            guard generation == soldGeneration else { return }
             ebaySales = ebayResult.sales
             ebayNeedsSignIn = ebayResult.needsSignIn
             ebayLoading = false
@@ -715,6 +794,8 @@ private struct CardPreviewSection: View {
     }
 
     private var taskID: String { "\(query.productID)|\(query.language)|\(query.keyword)|\(SessionCookies.shared.revision)" }
+
+    private var soldTaskID: String { "\(taskID)|\(slab.rawValue)" }
 
     private var slabCaption: String {
         switch slab {
@@ -730,8 +811,45 @@ private struct CardPreviewSection: View {
     }
 
     private var visibleSales: [AuctionSale] {
-        (filtered(report.fanatics) + filtered(report.goldin) + filtered(ebaySales)).sorted { lhs, rhs in
-            (lhs.date ?? .distantPast) > (rhs.date ?? .distantPast)
+        ebaySales + filtered(report.fanatics) + filtered(report.goldin)
+    }
+
+    private var shownSales: [AuctionSale] {
+        Array(visibleSales.prefix(soldLimit))
+    }
+
+    private func loadMoreSolds() {
+        guard !loadingMore, !ebayLoading, !ebayNeedsSignIn else { return }
+        if visibleSales.count > soldLimit {
+            soldLimit += 10
+            return
+        }
+        guard !ebayExhausted else { return }
+        loadingMore = true
+        let keyword = query.keyword
+        let name = query.name
+        let filter = slab.rawValue
+        let generation = soldGeneration
+        Task {
+            let more = await EbaySoldSearch.shared.fetchMore(keyword: keyword, cardName: name, slab: filter, limit: 10)
+            guard generation == soldGeneration else {
+                loadingMore = false
+                return
+            }
+            if more.needsSignIn, ebaySales.isEmpty {
+                ebayNeedsSignIn = true
+            }
+            var seen = Set(ebaySales.map(\.id))
+            let before = ebaySales.count
+            for sale in more.sales where seen.insert(sale.id).inserted {
+                ebaySales.append(sale)
+            }
+            if ebaySales.count == before {
+                ebayExhausted = true
+            } else {
+                soldLimit += 10
+            }
+            loadingMore = false
         }
     }
 
@@ -741,6 +859,10 @@ private struct CardPreviewSection: View {
         }
         if report.fanaticsNote != nil && report.goldinNote != nil && ebaySales.isEmpty {
             return "Fanatics, Goldin, and eBay are unavailable right now."
+        }
+        let foundOther = !report.fanatics.isEmpty || !report.goldin.isEmpty || !ebaySales.isEmpty
+        if foundOther {
+            return "No \(slab.rawValue) copies in these results. The other sales are graded. Scroll to keep looking on eBay."
         }
         return "No \(slab.rawValue) sale matched \(query.name)."
     }
@@ -753,6 +875,72 @@ private struct CardPreviewSection: View {
         return Money.usd(price)
     }
 
+}
+
+private struct SoldScrollSentinel: NSViewRepresentable {
+    var onEnter: () -> Void
+
+    func makeNSView(context: Context) -> SentinelView {
+        let view = SentinelView()
+        view.onEnter = onEnter
+        return view
+    }
+
+    func updateNSView(_ nsView: SentinelView, context: Context) {
+        nsView.onEnter = onEnter
+    }
+}
+
+private final class SentinelView: NSView {
+    var onEnter: () -> Void = {}
+    private var observer: NSObjectProtocol?
+    private var visible = false
+    private var primed = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let existing = observer {
+            NotificationCenter.default.removeObserver(existing)
+            observer = nil
+        }
+        guard let clip = enclosingScrollView?.contentView else { return }
+        clip.postsBoundsChangedNotifications = true
+        observer = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: clip,
+            queue: .main
+        ) { [weak self] _ in
+            self?.check()
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.prime()
+        }
+    }
+
+    deinit {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    private func prime() {
+        guard let scroll = enclosingScrollView else { return }
+        visible = intersects(scroll)
+        primed = true
+    }
+
+    private func check() {
+        guard primed, let scroll = enclosingScrollView else { return }
+        let now = intersects(scroll)
+        let entered = now && !visible
+        visible = now
+        if entered { onEnter() }
+    }
+
+    private func intersects(_ scroll: NSScrollView) -> Bool {
+        let rect = convert(bounds, to: scroll.contentView)
+        return scroll.contentView.bounds.intersects(rect.insetBy(dx: 0, dy: -8))
+    }
 }
 
 private struct SoldCompRow: View {
@@ -778,7 +966,7 @@ private struct SoldCompRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 soldColumn("Date Sold", dateText, width: 118)
                 soldColumn("Type", sale.saleType, width: 92)
-                soldColumn("Price", Money.usd(sale.price), width: 78, trailing: true)
+                soldColumn("Price", sale.price > 0 ? Money.usd(sale.price) : "—", width: 78, trailing: true)
             }
             .padding(.vertical, 12)
             .contentShape(Rectangle())

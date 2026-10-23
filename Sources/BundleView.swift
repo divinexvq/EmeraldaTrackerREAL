@@ -1,4 +1,29 @@
+import Observation
 import SwiftUI
+
+@MainActor
+@Observable
+final class BundlePaySettings {
+    static let shared = BundlePaySettings()
+
+    private let key = "PokemonTracker.bundlePercent"
+    var percent: Double
+
+    private init() {
+        if let stored = UserDefaults.standard.object(forKey: key) as? Double {
+            percent = min(max(stored, 0), 300)
+        } else {
+            percent = 80
+        }
+    }
+
+    func setPercent(_ value: Double) {
+        let clamped = min(max(value, 0), 300)
+        guard abs(clamped - percent) > 0.01 else { return }
+        percent = clamped
+        UserDefaults.standard.set(clamped, forKey: key)
+    }
+}
 
 struct BundleColumn: View {
     @Environment(Library.self) private var library
@@ -9,23 +34,65 @@ struct BundleColumn: View {
 
     var body: some View {
         @Bindable var session = session
-        let allocation = costShares.flatMap { BundleCost.allocate(lines: $0, paid: session.bundlePaid) }
-        let ready = allocation != nil && !session.bundleLines.isEmpty
+        let percent = BundlePaySettings.shared.percent
         let marketTotal = session.bundleLines.reduce(0.0) { total, line in
             total + (basis(line) ?? 0) * Double(line.quantity)
         }
+        let suggested = BundlePay.amount(market: marketTotal, percent: percent)
+        let effectivePaid = session.bundlePaidCustom ? session.bundlePaid : suggested
+        let allocation = costShares.flatMap { BundleCost.allocate(lines: $0, paid: effectivePaid) }
+        let ready = allocation != nil && !session.bundleLines.isEmpty
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Bundle")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("Each card’s cost is its market value divided by the bundle’s market value, then multiplied by what you paid. Change a card’s market and its cost and list price follow.")
+                Text("Each card’s cost is its share of the bundle’s market, times what you pay. That pay amount follows a percent of market until you type a bundle price, which then overrides the percent. For a PSA card, type its current market. TCGPlayer does not price slabs.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            CurrencyAmountField(title: "Paid for the bundle", usd: $session.bundlePaid)
+            Stepper(value: Binding(
+                get: { BundlePaySettings.shared.percent },
+                set: { BundlePaySettings.shared.setPercent($0) }
+            ), in: 0...150, step: 5) {
+                Text("Pay at \(Int(percent.rounded()))% of market")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.text)
+            }
+
+            CurrencyAmountField(
+                title: "Paid for the bundle",
+                usd: Binding(
+                    get: { effectivePaid },
+                    set: { value in
+                        if abs(value - suggested) < 0.02 {
+                            session.bundlePaidCustom = false
+                            session.bundlePaid = suggested
+                        } else {
+                            session.bundlePaidCustom = true
+                            session.bundlePaid = max(0, value)
+                        }
+                    }
+                )
+            )
+            if session.bundlePaidCustom {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Custom price overrides \(Int(percent.rounded()))% (\(suggested > 0 ? Money.usd(suggested) : "—")).")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Use percent") {
+                        session.bundlePaidCustom = false
+                        session.bundlePaid = suggested
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.gold)
+                }
+            }
             HStack {
                 Text("Market value")
                     .foregroundStyle(Theme.muted)
@@ -115,6 +182,9 @@ struct BundleColumn: View {
 
     private func blockReason(ready: Bool) -> String? {
         if session.bundleLines.isEmpty { return nil }
+        if session.bundleLines.contains(where: { SlabGrade.resolve($0.grade) != .raw && ($0.estimate ?? 0) <= 0 }) {
+            return "Type the current market for each PSA card. What you paid is the bundle price, split by those markets."
+        }
         if session.bundleLines.contains(where: { basis($0) == nil }) {
             return "Type a market value for every card. A number you type replaces the TCGPlayer price for this split."
         }
@@ -127,7 +197,7 @@ struct BundleColumn: View {
         let choices = variants.isEmpty ? ["normal"] : variants
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                CardThumb(urlString: line.card.images?.small, width: 36)
+                CardThumb(urlString: line.card.images?.small, width: 36, grade: line.grade)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(line.card.name)
                         .font(.system(size: 13, weight: .semibold))
@@ -153,7 +223,7 @@ struct BundleColumn: View {
                     set: { newValue in
                         session.updateBundleLine(line.id) { item in
                             item.variant = newValue
-                            if (item.card.priceMap[newValue]?.market ?? 0) > 0 {
+                            if SlabGrade.resolve(item.grade) == .raw, (item.card.priceMap[newValue]?.market ?? 0) > 0 {
                                 item.estimate = nil
                             }
                         }
@@ -191,24 +261,47 @@ struct BundleColumn: View {
                 }
             }
 
-            Picker("Condition", selection: Binding(
-                get: { CardCondition.resolve(line.condition) },
-                set: { condition in
-                    session.updateBundleLine(line.id) { $0.condition = condition.stored }
+            Picker("Grade", selection: Binding(
+                get: { SlabGrade.resolve(line.grade) },
+                set: { grade in
+                    session.updateBundleLine(line.id) { item in
+                        item.grade = grade.stored
+                        if grade != .raw { item.condition = nil }
+                    }
                 }
             )) {
-                ForEach(CardCondition.allCases) { condition in
-                    Text(condition.shortName).tag(condition)
+                ForEach(SlabGrade.allCases) { grade in
+                    Text(grade.rawValue).tag(grade)
                 }
             }
-            .pickerStyle(.segmented)
+
+            if SlabGrade.resolve(line.grade) == .raw {
+                Picker("Condition", selection: Binding(
+                    get: { CardCondition.resolve(line.condition) },
+                    set: { condition in
+                        session.updateBundleLine(line.id) { $0.condition = condition.stored }
+                    }
+                )) {
+                    ForEach(CardCondition.allCases) { condition in
+                        Text(condition.shortName).tag(condition)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
 
             CurrencyAmountField(
-                title: line.publishedMarket == nil ? "Market" : "Market override",
+                title: marketTitle(line),
                 usd: Binding(
-                    get: { basis(line) ?? 0 },
+                    get: {
+                        if SlabGrade.resolve(line.grade) != .raw { return line.estimate ?? 0 }
+                        return basis(line) ?? 0
+                    },
                     set: { value in
                         session.updateBundleLine(line.id) { item in
+                            if SlabGrade.resolve(item.grade) != .raw {
+                                item.estimate = value > 0 ? value : nil
+                                return
+                            }
                             let automatic = ConditionPrice.value(
                                 nmMarket: item.publishedMarket,
                                 condition: CardCondition.resolve(item.condition),
@@ -223,6 +316,12 @@ struct BundleColumn: View {
                     }
                 )
             )
+            if SlabGrade.resolve(line.grade) != .raw {
+                Text("Type this slab’s current market. Paid is its share of the bundle price.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(10)
         .background(Theme.surface)
@@ -230,12 +329,21 @@ struct BundleColumn: View {
     }
 
     private func basis(_ line: BundleLine) -> Double? {
+        if SlabGrade.resolve(line.grade) != .raw {
+            guard let estimate = line.estimate, estimate > 0 else { return nil }
+            return estimate
+        }
         if let estimate = line.estimate, estimate > 0 { return estimate }
         return ConditionPrice.value(
             nmMarket: line.publishedMarket,
             condition: CardCondition.resolve(line.condition),
             listing: session.conditionListing(cardID: line.card.id, condition: CardCondition.resolve(line.condition))
         )
+    }
+
+    private func marketTitle(_ line: BundleLine) -> String {
+        if SlabGrade.resolve(line.grade) != .raw { return "Current market" }
+        return line.publishedMarket == nil ? "Market" : "Market override"
     }
 
     private func listLabel(_ line: BundleLine) -> String {
@@ -264,10 +372,11 @@ struct BundleColumn: View {
         }
         let byID = Dictionary(uniqueKeysWithValues: allocation.map { ($0.id, $0) })
         let markup = ListSettings.shared.markupPercent
-        let lines = session.bundleLines.compactMap { line -> (card: RemoteCard, variant: String, quantity: Int, unitCost: Double, listPrice: Double?, condition: String?)? in
+        let lines = session.bundleLines.compactMap { line -> (card: RemoteCard, variant: String, quantity: Int, unitCost: Double, listPrice: Double?, condition: String?, grade: String?, market: Double?)? in
             guard let cost = byID[line.id] else { return nil }
-            let list = line.estimate == nil ? nil : ListPrice.storedUSD(listPriceUSD: nil, marketUSD: basis(line), markupPercent: markup)
-            return (line.card, line.variant, line.quantity, cost.unitCost, list, line.condition)
+            let graded = SlabGrade.resolve(line.grade) != .raw
+            let list = graded || line.estimate == nil ? nil : ListPrice.storedUSD(listPriceUSD: nil, marketUSD: basis(line), markupPercent: markup)
+            return (line.card, line.variant, line.quantity, cost.unitCost, list, graded ? nil : line.condition, graded ? line.grade : nil, graded ? basis(line) : nil)
         }
         guard lines.count == session.bundleLines.count,
               let message = library.addBundle(lines: lines, collectionID: destination, acquiredAt: acquiredAt) else { return }

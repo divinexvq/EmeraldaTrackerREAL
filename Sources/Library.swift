@@ -130,10 +130,15 @@ final class Library {
         collectionID: UUID,
         acquiredAt: Date,
         notes: String,
-        condition: CardCondition = .nearMint
+        condition: CardCondition = .nearMint,
+        grade: SlabGrade = .raw,
+        market: Double? = nil
     ) -> String? {
         guard quantity > 0, unitCost >= 0, collections.contains(where: { $0.id == collectionID }) else { return nil }
-        let quote = card.priceMap[variant]
+        let graded = grade != .raw
+        if graded, (market ?? 0) <= 0 { return nil }
+        let quote = graded ? nil : card.priceMap[variant]
+        let keptMarket = graded ? market : Self.storedMarket(quote, condition: condition)
         let lot = Lot(
             id: UUID(),
             collectionID: collectionID,
@@ -151,15 +156,16 @@ final class Library {
             averageCost: unitCost,
             acquiredAt: acquiredAt,
             notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
-            marketPrice: Self.storedMarket(quote, condition: condition),
-            lowPrice: condition == .nearMint ? quote?.low : nil,
-            midPrice: condition == .nearMint ? quote?.mid : nil,
-            highPrice: condition == .nearMint ? quote?.high : nil,
-            priceUpdatedAt: Self.storedMarket(quote, condition: condition) == nil ? nil : .now,
+            marketPrice: keptMarket,
+            lowPrice: graded || condition != .nearMint ? nil : quote?.low,
+            midPrice: graded || condition != .nearMint ? nil : quote?.mid,
+            highPrice: graded || condition != .nearMint ? nil : quote?.high,
+            priceUpdatedAt: keptMarket == nil ? nil : .now,
             tcgplayerURL: card.tcgplayer?.url,
             cardmarketTrend: nil,
-            priceOverride: nil,
-            condition: condition.stored
+            priceOverride: graded ? market : nil,
+            condition: graded ? nil : condition.stored,
+            grade: grade.stored
         )
         lots.append(lot)
         logShow(
@@ -177,15 +183,19 @@ final class Library {
 
     @discardableResult
     func addBundle(
-        lines: [(card: RemoteCard, variant: String, quantity: Int, unitCost: Double, listPrice: Double?, condition: String?)],
+        lines: [(card: RemoteCard, variant: String, quantity: Int, unitCost: Double, listPrice: Double?, condition: String?, grade: String?, market: Double?)],
         collectionID: UUID,
         acquiredAt: Date
     ) -> String? {
         guard !lines.isEmpty, collections.contains(where: { $0.id == collectionID }) else { return nil }
-        guard lines.allSatisfy({ $0.quantity > 0 && $0.unitCost >= 0 }) else { return nil }
+        guard lines.allSatisfy({ line in
+            line.quantity > 0 && line.unitCost >= 0 && (SlabGrade.resolve(line.grade) == .raw || (line.market ?? 0) > 0)
+        }) else { return nil }
         for line in lines {
+            let graded = SlabGrade.resolve(line.grade) != .raw
             let condition = CardCondition.resolve(line.condition)
-            let quote = condition == .nearMint ? line.card.priceMap[line.variant] : nil
+            let quote = graded || condition != .nearMint ? nil : line.card.priceMap[line.variant]
+            let keptMarket = graded ? line.market : Self.storedMarket(quote, condition: condition)
             lots.append(Lot(
                 id: UUID(),
                 collectionID: collectionID,
@@ -203,16 +213,17 @@ final class Library {
                 averageCost: line.unitCost,
                 acquiredAt: acquiredAt,
                 notes: "Bundle",
-                marketPrice: Self.storedMarket(quote, condition: condition),
-                lowPrice: condition == .nearMint ? quote?.low : nil,
-                midPrice: condition == .nearMint ? quote?.mid : nil,
-                highPrice: condition == .nearMint ? quote?.high : nil,
-                priceUpdatedAt: Self.storedMarket(quote, condition: condition) == nil ? nil : .now,
+                marketPrice: keptMarket,
+                lowPrice: graded || condition != .nearMint ? nil : quote?.low,
+                midPrice: graded || condition != .nearMint ? nil : quote?.mid,
+                highPrice: graded || condition != .nearMint ? nil : quote?.high,
+                priceUpdatedAt: keptMarket == nil ? nil : .now,
                 tcgplayerURL: line.card.tcgplayer?.url,
                 cardmarketTrend: nil,
-                priceOverride: nil,
+                priceOverride: graded ? line.market : nil,
                 listPrice: line.listPrice,
-                condition: line.condition
+                condition: graded ? nil : line.condition,
+                grade: graded ? line.grade : nil
             ))
         }
         let copies = lines.reduce(0) { $0 + $1.quantity }
@@ -287,11 +298,12 @@ final class Library {
                 quantity: given,
                 unitCost: lot.averageCost,
                 unitPrice: offer.unitPrice,
-                marketPrice: nil,
+                marketPrice: Self.keptSlabMarket(lot),
                 soldAt: acquiredAt,
                 notes: "Trade",
                 showID: activeShow?.id,
-                condition: lot.condition
+                condition: lot.condition,
+                grade: lot.grade
             ))
             awayProfit += (offer.unitPrice - lot.averageCost) * Double(given)
             awayNames.append(lot.name)
@@ -371,11 +383,12 @@ final class Library {
             quantity: soldQuantity,
             unitCost: lot.averageCost,
             unitPrice: unitPrice,
-            marketPrice: nil,
+            marketPrice: Self.keptSlabMarket(lot),
             soldAt: date,
             notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
             showID: activeShow?.id,
-            condition: lot.condition
+            condition: lot.condition,
+            grade: lot.grade
         )
         sales.append(sale)
         if soldQuantity >= lot.quantity {
@@ -424,11 +437,12 @@ final class Library {
                 quantity: soldQuantity,
                 unitCost: lot.averageCost,
                 unitPrice: line.unitPrice,
-                marketPrice: nil,
+                marketPrice: Self.keptSlabMarket(lot),
                 soldAt: date,
                 notes: note,
                 showID: showID,
-                condition: lot.condition
+                condition: lot.condition,
+                grade: lot.grade
             ))
             copies += soldQuantity
             proceeds += line.unitPrice * Double(soldQuantity)
@@ -461,6 +475,7 @@ final class Library {
         guard let saleIndex = sales.firstIndex(where: { $0.id == id }) else { return nil }
         let sale = sales[saleIndex]
         let collectionID = resolvedCollectionID(sale.collectionID)
+        let gradedMarket = SlabGrade.resolve(sale.grade) == .raw ? nil : sale.marketPrice
         let lot = Lot(
             id: UUID(),
             collectionID: collectionID,
@@ -478,15 +493,16 @@ final class Library {
             averageCost: sale.unitCost,
             acquiredAt: sale.soldAt,
             notes: "",
-            marketPrice: nil,
+            marketPrice: gradedMarket,
             lowPrice: nil,
             midPrice: nil,
             highPrice: nil,
-            priceUpdatedAt: nil,
+            priceUpdatedAt: gradedMarket == nil ? nil : .now,
             tcgplayerURL: nil,
             cardmarketTrend: nil,
-            priceOverride: nil,
-            condition: sale.condition
+            priceOverride: gradedMarket,
+            condition: sale.condition,
+            grade: sale.grade
         )
         lots.append(lot)
         sales.remove(at: saleIndex)
@@ -518,8 +534,52 @@ final class Library {
         scheduleSnapshot()
     }
 
+    func setGrade(id: UUID, grade: SlabGrade) {
+        guard let index = lots.firstIndex(where: { $0.id == id }) else { return }
+        let stored = grade.stored
+        guard lots[index].grade != stored else { return }
+        let previous = SlabGrade.resolve(lots[index].grade)
+        lots[index].grade = stored
+        if grade == .raw {
+            lots[index].priceOverride = nil
+            lots[index].marketPrice = nil
+            lots[index].lowPrice = nil
+            lots[index].midPrice = nil
+            lots[index].highPrice = nil
+            lots[index].priceUpdatedAt = nil
+        } else {
+            lots[index].condition = nil
+            if previous == .raw || lots[index].priceOverride == nil {
+                lots[index].priceOverride = nil
+                lots[index].marketPrice = nil
+                lots[index].lowPrice = nil
+                lots[index].midPrice = nil
+                lots[index].highPrice = nil
+                lots[index].priceUpdatedAt = nil
+            }
+        }
+        save()
+        scheduleSnapshot()
+    }
+
+    func setManualMarket(id: UUID, price: Double) {
+        guard price > 0, let index = lots.firstIndex(where: { $0.id == id }) else { return }
+        let sameOverride = lots[index].priceOverride.map { abs($0 - price) < 0.0001 } ?? false
+        let sameMarket = lots[index].marketPrice.map { abs($0 - price) < 0.0001 } ?? false
+        guard !(sameOverride && sameMarket) else { return }
+        lots[index].priceOverride = price
+        lots[index].marketPrice = price
+        lots[index].lowPrice = nil
+        lots[index].midPrice = nil
+        lots[index].highPrice = nil
+        lots[index].priceUpdatedAt = .now
+        save()
+        scheduleSnapshot()
+    }
+
     func setCondition(id: UUID, condition: CardCondition) {
         guard let index = lots.firstIndex(where: { $0.id == id }) else { return }
+        guard SlabGrade.resolve(lots[index].grade) == .raw else { return }
         let stored = condition.stored
         guard lots[index].condition != stored else { return }
         lots[index].condition = stored
@@ -536,6 +596,7 @@ final class Library {
         var changed = false
         for update in updates {
             guard update.market > 0, let index = lots.firstIndex(where: { $0.id == update.id }) else { continue }
+            guard SlabGrade.resolve(lots[index].grade) == .raw else { continue }
             let current = lots[index]
             let sameMarket = current.marketPrice.map { abs($0 - update.market) < 0.0001 } ?? false
             let sameLow = current.lowPrice == update.low
@@ -556,6 +617,13 @@ final class Library {
 
     private static func storedMarket(_ quote: TCGPrice?, condition: CardCondition) -> Double? {
         guard condition == .nearMint, let market = quote?.market ?? quote?.best, market > 0 else { return nil }
+        return market
+    }
+
+    private static func keptSlabMarket(_ lot: Lot) -> Double? {
+        guard SlabGrade.resolve(lot.grade) != .raw else { return nil }
+        let market = lot.priceOverride ?? lot.marketPrice
+        guard let market, market > 0 else { return nil }
         return market
     }
 
@@ -655,7 +723,7 @@ final class Library {
     private func stripSaleQuotes() {
         var changed = !pricePoints.isEmpty
         pricePoints = []
-        for index in sales.indices where sales[index].marketPrice != nil {
+        for index in sales.indices where sales[index].marketPrice != nil && SlabGrade.resolve(sales[index].grade) == .raw {
             sales[index].marketPrice = nil
             changed = true
         }

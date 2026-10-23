@@ -10,6 +10,11 @@ struct RootView: View {
             HStack(spacing: 0) {
                 SidebarView()
                 Rectangle().fill(Theme.line).frame(width: 1)
+                if showsTradeColumn {
+                    TradeColumn()
+                        .frame(width: 440)
+                    Rectangle().fill(Theme.line).frame(width: 1)
+                }
                 ZStack(alignment: .top) {
                     section
                     if let banner = session.banner {
@@ -17,11 +22,7 @@ struct RootView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if session.tradeOpen && session.section == .research {
-                    Rectangle().fill(Theme.line).frame(width: 1)
-                    TradeColumn()
-                        .frame(width: 440)
-                } else if session.bundleOpen && session.section == .research {
+                if session.bundleOpen && session.section == .research && !session.tradeOpen {
                     Rectangle().fill(Theme.line).frame(width: 1)
                     BundleColumn()
                         .frame(width: 440)
@@ -112,11 +113,17 @@ struct RootView: View {
         }
     }
 
+    private var showsTradeColumn: Bool {
+        session.tradeOpen && (session.section == .inventory || session.section == .research)
+    }
+
     private var showsInventoryPreview: Bool {
-        session.section == .inventory && session.selectedLotID.flatMap { id in library.lots.first { $0.id == id } } != nil
+        guard !showsTradeColumn else { return false }
+        return session.section == .inventory && session.selectedLotID.flatMap { id in library.lots.first { $0.id == id } } != nil
     }
 
     private var showsDockedInspector: Bool {
+        guard !showsTradeColumn else { return false }
         switch session.section {
         case .sold:
             return session.selectedSaleID.flatMap { id in library.sales.first { $0.id == id } } != nil

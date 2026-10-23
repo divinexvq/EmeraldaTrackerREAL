@@ -134,13 +134,13 @@ struct SalesView: View {
         let color: Color = sale.profit > 0.004 ? Theme.up : (sale.profit < -0.004 ? Theme.down : Theme.muted)
         return HStack(spacing: 12) {
             HStack(spacing: 10) {
-                CardThumb(urlString: sale.imageSmall, width: 36)
+                CardThumb(urlString: sale.imageSmall, width: 36, grade: sale.grade)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(sale.name)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
-                    Text("\(sale.soldAt.formatted(date: .abbreviated, time: .omitted)) · \(sale.setName) · \(VariantName.display(sale.variant))")
+                    Text(saleLine(sale))
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.faint)
                         .lineLimit(1)
@@ -167,5 +167,15 @@ struct SalesView: View {
         .padding(.horizontal, 8)
         .background(selected ? Theme.goldDim : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func saleLine(_ sale: SaleRecord) -> String {
+        var parts = [
+            sale.soldAt.formatted(date: .abbreviated, time: .omitted),
+            sale.setName,
+            VariantName.display(sale.variant)
+        ]
+        if let grade = sale.grade, !grade.isEmpty { parts.append(grade) }
+        return parts.joined(separator: " · ")
     }
 }

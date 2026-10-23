@@ -237,7 +237,7 @@ struct PortfolioView: View {
 
     private func holdingRow(_ lot: Lot) -> some View {
         HStack(spacing: 10) {
-            CardThumb(urlString: lot.imageSmall, width: 32)
+            CardThumb(urlString: lot.imageSmall, width: 32, grade: lot.grade)
             VStack(alignment: .leading, spacing: 2) {
                 Text(lot.name)
                     .foregroundStyle(Theme.text)
@@ -259,7 +259,7 @@ struct PortfolioView: View {
 
     private func saleRow(_ sale: SaleRecord) -> some View {
         HStack(spacing: 10) {
-            CardThumb(urlString: sale.imageSmall, width: 32)
+            CardThumb(urlString: sale.imageSmall, width: 32, grade: sale.grade)
             VStack(alignment: .leading, spacing: 2) {
                 Text(sale.name)
                     .foregroundStyle(Theme.text)

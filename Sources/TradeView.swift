@@ -61,7 +61,6 @@ struct TradeColumn: View {
     @State private var collectionID: UUID?
     @State private var newCollectionName = ""
     @State private var acquiredAt = Date()
-    @State private var giveQuery = ""
 
     var body: some View {
         let percent = TradeSettings.shared.percent
@@ -81,7 +80,7 @@ struct TradeColumn: View {
                 Text("Take trade")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("Give cards from your collection and take cards in return. Each side is valued at your trade percentage of market. The cards you give leave inventory at that value, and their profit is what you make on them.")
+                Text("Select cards to give in Inventory and cards to take in Research. Each side is valued at your trade percentage of market. The cards you give leave inventory at that value, and their profit is what you make on them. This panel stays open until you cancel or save.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -118,26 +117,8 @@ struct TradeColumn: View {
                     Text("From your collection")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.faint)
-                    TextField("Search cards to give", text: $giveQuery)
-                        .textFieldStyle(.roundedBorder)
-                    ForEach(giveMatches) { lot in
-                        HStack(spacing: 8) {
-                            Text(lot.name)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Theme.text)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("\(lot.quantity) on hand")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Theme.faint)
-                            Button("Add") { session.addTradeOffer(lot.id, available: lot.quantity) }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Theme.gold)
-                        }
-                    }
                     if session.tradeOffers.isEmpty {
-                        Text("Choose at least one card you are trading away.")
+                        Text("Select cards in Inventory. Choose Give this on a row.")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.muted)
                     }
@@ -152,7 +133,7 @@ struct TradeColumn: View {
                         .foregroundStyle(Theme.faint)
                         .padding(.top, 4)
                     if session.tradeLines.isEmpty {
-                        Text("Search for a card, then choose Add to trade.")
+                        Text("Select cards in Research. Choose Take this on a result.")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.muted)
                     }
@@ -215,17 +196,6 @@ struct TradeColumn: View {
         )
     }
 
-    private var giveMatches: [Lot] {
-        let query = giveQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard query.count >= 1 else { return [] }
-        let chosen = Set(session.tradeOffers.map(\.id))
-        return Array(library.lots.filter { lot in
-            guard !chosen.contains(lot.id), lot.quantity > 0 else { return false }
-            let haystack = "\(lot.name) \(lot.setName) \(lot.number)".lowercased()
-            return haystack.contains(query.lowercased())
-        }.prefix(6))
-    }
-
     private func offerQuantityValid(_ offer: TradeOffer) -> Bool {
         guard let lot = library.lots.first(where: { $0.id == offer.id }) else { return false }
         return offer.quantity > 0 && offer.quantity <= lot.quantity
@@ -244,7 +214,7 @@ struct TradeColumn: View {
         let value = offerBasis(offer).map { TradeCost.unitCost(market: $0, percent: percent) * Double(offer.quantity) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                CardThumb(urlString: lot.imageSmall, width: 36)
+                CardThumb(urlString: lot.imageSmall, width: 36, grade: lot.grade)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lot.name)
                         .font(.system(size: 13, weight: .semibold))

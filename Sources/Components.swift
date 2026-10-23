@@ -1,12 +1,63 @@
+import AppKit
 import SwiftUI
+
+enum SlabArt {
+    static let imageAspect: CGFloat = 1024.0 / 616.0
+    static let windowX: CGFloat = 72.0 / 616.0
+    static let windowY: CGFloat = 275.0 / 1024.0
+    static let windowW: CGFloat = 473.0 / 616.0
+    static let windowH: CGFloat = 664.0 / 1024.0
+
+    static let psa10: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "PSA10Slab", withExtension: "png") else { return nil }
+        return NSImage(contentsOf: url)
+    }()
+}
 
 struct CardThumb: View {
     var urlString: String?
     var width: CGFloat = 44
+    var grade: String? = nil
 
     private var height: CGFloat { width * 1.4 }
 
     var body: some View {
+        if SlabGrade.resolve(grade).isPSA10, let slab = SlabArt.psa10 {
+            slabbed(slab)
+        } else {
+            rawCard
+        }
+    }
+
+    private var rawCard: some View {
+        cardFill
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .stroke(Theme.line, lineWidth: 1)
+            )
+    }
+
+    private func slabbed(_ slab: NSImage) -> some View {
+        let slabWidth = width / SlabArt.windowW
+        let slabHeight = slabWidth * SlabArt.imageAspect
+        let windowWidth = slabWidth * SlabArt.windowW
+        let windowHeight = slabHeight * SlabArt.windowH
+        return ZStack(alignment: .topLeading) {
+            cardFill
+                .frame(width: windowWidth, height: windowHeight)
+                .clipShape(RoundedRectangle(cornerRadius: max(2, windowWidth * 0.02), style: .continuous))
+                .offset(x: slabWidth * SlabArt.windowX, y: slabHeight * SlabArt.windowY)
+            Image(nsImage: slab)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: slabWidth, height: slabHeight)
+        }
+        .frame(width: slabWidth, height: slabHeight)
+    }
+
+    private var cardFill: some View {
         AsyncImage(url: URL(string: urlString ?? "")) { phase in
             switch phase {
             case .success(let image):
@@ -16,12 +67,6 @@ struct CardThumb: View {
                     .fill(Theme.surface2)
             }
         }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .stroke(Theme.line, lineWidth: 1)
-        )
     }
 }
 

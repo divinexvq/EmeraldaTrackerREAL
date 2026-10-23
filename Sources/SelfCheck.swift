@@ -58,6 +58,9 @@ enum SelfCheck {
               cents(copies.first { $0.id == expensive }?.unitCost) == 500,
               cents(copies.first { $0.id == cheap }?.lineCost) == 1500,
               pennies.map({ cents($0.lineCost) }).sorted() == [33, 33, 34],
+              cents(BundlePay.amount(market: 17.27, percent: 80)) == 1382,
+              cents(BundlePay.amount(market: 10, percent: 100)) == 1000,
+              cents(BundlePay.amount(market: 0, percent: 80)) == 0,
               BundleCost.allocate(lines: [BundleCost.Share(id: cheap, quantity: 1, marketEach: 0)], paid: 10) == nil else {
             return fail("Bundle cost was not split by market value")
         }
@@ -195,6 +198,27 @@ enum SelfCheck {
               abs(parsed.price - 141.57) < 0.001,
               parsed.saleType == "Auction" else {
             return fail("eBay sold row did not parse")
+        }
+        let wrapped = """
+        Pokemon
+        Lillies Ribombee 105/100 Stellar Crown
+        AU $4.50
+        Sold 11 Oct 2026
+        """
+        guard let named = EbayListingParser.sale(id: "2", text: wrapped, image: "", cardName: "Lillie's Ribombee"),
+              named.slab == "Raw",
+              abs(named.price - 4.50) < 0.001 else {
+            return fail("eBay sold row skipped the card name")
+        }
+        let gradedLater = """
+        Charizard 4/102 Base Set Holo
+        PSA10
+        $400.00
+        """
+        guard let slabbed = EbayListingParser.sale(id: "3", text: gradedLater, image: "", cardName: "Charizard"),
+              slabbed.slab == "PSA",
+              slabbed.grade.contains("10") else {
+            return fail("A PSA grade on a later line was missed")
         }
         do {
             let (plan, page) = try await api.search(query: "charizard")
@@ -381,6 +405,68 @@ enum SelfCheck {
                   saved.events.contains(where: { $0.kind == "trade" }),
                   saved.sales.contains(where: { $0.showID == show.id }) else {
                 return fail("Show log was not saved")
+            }
+            guard library.addLot(
+                card: sampleCard,
+                variant: "normal",
+                quantity: 1,
+                unitCost: 20,
+                collectionID: mainID,
+                acquiredAt: .now,
+                notes: "",
+                grade: .psa10,
+                market: 80
+            ) != nil,
+                  let slab = library.lots.first(where: { $0.grade == "PSA 10" }),
+                  slab.condition == nil,
+                  cents(slab.priceOverride) == 8000,
+                  cents(slab.marketPrice) == 8000,
+                  cents(slab.averageCost) == 2000,
+                  cents(PortfolioMath.unitMarket(slab, quote: TCGPrice(low: nil, mid: nil, high: nil, market: 1, directLow: nil))) == 8000
+            else {
+                return fail("A PSA card did not keep the typed market")
+            }
+            guard library.addLot(
+                card: sampleCard,
+                variant: "normal",
+                quantity: 1,
+                unitCost: 20,
+                collectionID: mainID,
+                acquiredAt: .now,
+                notes: "",
+                grade: .psa9,
+                market: nil
+            ) == nil else {
+                return fail("A PSA card was added without a market")
+            }
+            let reloadedSlab = Library()
+            guard reloadedSlab.lots.contains(where: { $0.grade == "PSA 10" && cents($0.priceOverride) == 8000 }) else {
+                return fail("A PSA card did not reload with its typed market")
+            }
+            guard library.addBundle(
+                lines: [(card: sampleCard, variant: "normal", quantity: 1, unitCost: 12, listPrice: nil, condition: nil, grade: "PSA 9", market: 40)],
+                collectionID: mainID,
+                acquiredAt: .now
+            ) != nil,
+                  library.lots.contains(where: { $0.grade == "PSA 9" && cents($0.priceOverride) == 4000 && cents($0.averageCost) == 1200 })
+            else {
+                return fail("A PSA card in a bundle did not keep the typed market")
+            }
+            guard library.removeCopies(id: slab.id, quantity: 1) != nil,
+                  let bundled = library.lots.first(where: { $0.grade == "PSA 9" }),
+                  library.removeCopies(id: bundled.id, quantity: 1) != nil,
+                  !library.lots.contains(where: { $0.grade != nil })
+            else {
+                return fail("PSA test cards were not removed")
+            }
+            let oldLot = """
+            {"id":"\(UUID().uuidString)","collectionID":"\(UUID().uuidString)","cardID":"c","name":"Old","setName":"Base","setID":"base","number":"1","rarity":"","imageSmall":"","imageLarge":"","variant":"normal","quantity":1,"averageCost":1,"acquiredAt":"2020-01-01T00:00:00Z","notes":""}
+            """
+            let oldDecoder = JSONDecoder()
+            oldDecoder.dateDecodingStrategy = .iso8601
+            let decodedLot = try oldDecoder.decode(Lot.self, from: Data(oldLot.utf8))
+            guard decodedLot.grade == nil, decodedLot.name == "Old" else {
+                return fail("An older card without a grade could not be read")
             }
             print("SELF_CHECK_OK value=\(library.totals.marketValue) snapshots=\(library.snapshots.count)")
             return 0

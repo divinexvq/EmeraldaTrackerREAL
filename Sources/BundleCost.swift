@@ -7,6 +7,7 @@ struct BundleLine: Identifiable, Hashable {
     var quantity: Int
     var estimate: Double?
     var condition: String? = nil
+    var grade: String? = nil
 
     var publishedMarket: Double? {
         let market = card.priceMap[variant]?.market ?? 0
@@ -14,6 +15,10 @@ struct BundleLine: Identifiable, Hashable {
     }
 
     var marketEach: Double? {
+        if SlabGrade.resolve(grade) != .raw {
+            if let estimate, estimate > 0 { return estimate }
+            return nil
+        }
         if let estimate, estimate > 0 { return estimate }
         if let publishedMarket { return publishedMarket }
         return nil
@@ -66,5 +71,14 @@ enum BundleCost {
                 lineMarket: line.marketEach * Double(line.quantity)
             )
         }
+    }
+}
+
+enum BundlePay {
+    static func amount(market: Double, percent: Double) -> Double {
+        guard market > 0, percent > 0 else { return 0 }
+        let clamped = min(percent, 300)
+        let cents = Int((market * clamped / 100 * 100).rounded())
+        return Double(max(cents, 0)) / 100
     }
 }

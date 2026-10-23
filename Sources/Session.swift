@@ -37,6 +37,7 @@ final class Session {
     var bundleOpen = false
     var bundleLines: [BundleLine] = []
     var bundlePaid: Double = 0
+    var bundlePaidCustom = false
     var tradeOpen = false
     var tradeLines: [TradeLine] = []
     var tradeOffers: [TradeOffer] = []
@@ -129,6 +130,7 @@ final class Session {
         bundleOpen = false
         bundleLines = []
         bundlePaid = 0
+        bundlePaidCustom = false
     }
 
     func addToBundle(_ card: RemoteCard) {
@@ -149,7 +151,6 @@ final class Session {
 
     func openTrade() {
         closeBundle()
-        section = .research
         tradeOpen = true
     }
 
@@ -202,6 +203,11 @@ final class Session {
     }
 
     func price(for lot: Lot) -> TCGPrice? {
+        if SlabGrade.resolve(lot.grade) != .raw {
+            let market = lot.priceOverride ?? lot.marketPrice
+            guard let market, market > 0 else { return nil }
+            return TCGPrice(low: nil, mid: nil, high: nil, market: market, directLow: nil)
+        }
         if let market = lot.marketPrice, market > 0 {
             return TCGPrice(low: lot.lowPrice, mid: lot.midPrice, high: lot.highPrice, market: market, directLow: nil)
         }
@@ -302,7 +308,9 @@ final class Session {
     }
 
     func ensureCard(id: String, using library: Library) async {
-        let missing = library.lots.contains { $0.cardID == id && ($0.marketPrice ?? 0) <= 0 }
+        let missing = library.lots.contains {
+            $0.cardID == id && ($0.marketPrice ?? 0) <= 0 && SlabGrade.resolve($0.grade) == .raw
+        }
         guard missing else { return }
         if detailCache[id] == nil {
             do {
@@ -325,6 +333,7 @@ final class Session {
     private func persistInventoryQuotes(library: Library, cardIDs: Set<String>) {
         var updates: [(id: UUID, market: Double, low: Double?, mid: Double?, high: Double?, url: String?)] = []
         for lot in library.lots where cardIDs.contains(lot.cardID) {
+            if SlabGrade.resolve(lot.grade) != .raw { continue }
             let card = detailCache[lot.cardID]
             let raw = card.flatMap { fetchedQuote(for: lot, on: $0) }
             let condition = CardCondition.resolve(lot.condition)

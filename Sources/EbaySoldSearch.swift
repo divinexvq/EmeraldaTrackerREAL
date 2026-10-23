@@ -8,7 +8,7 @@ struct EbayFetch: Sendable {
 }
 
 enum EbayListingParser {
-    static func sale(id: String, text: String, image: String, cardName: String) -> AuctionSale? {
+    static func sale(id: String, text: String, image: String, cardName _: String) -> AuctionSale? {
         let cleaned = text
             .replacingOccurrences(of: "Opens in a new window or tab", with: "\n")
             .replacingOccurrences(of: "derosnopS", with: "")
@@ -18,10 +18,9 @@ enum EbayListingParser {
             .filter { !$0.isEmpty }
         guard let title = lines.first(where: { !isMeta($0) && $0.count > 6 }) else { return nil }
         guard title.range(of: "shop on ebay", options: .caseInsensitive) == nil else { return nil }
-        guard title.range(of: cardName, options: .caseInsensitive) != nil else { return nil }
-        guard isSingle(title), let price = firstPrice(in: lines) else { return nil }
+        let price = firstPrice(in: lines) ?? 0
         let blob = lines.joined(separator: "\n")
-        let classified = MarketFeeds.classify(service: "", title: title)
+        let classified = MarketFeeds.classify(service: "", title: blob)
         let seller = lines.first { isSeller($0) }
         let source = seller.map { "eBay - \($0)" } ?? "eBay"
         return AuctionSale(
@@ -54,12 +53,6 @@ enum EbayListingParser {
         let value = line.lowercased()
         guard value.hasPrefix("ebay - ") || value.hasPrefix("seller ") else { return false }
         return value.count < 40
-    }
-
-    private static func isSingle(_ title: String) -> Bool {
-        let value = title.lowercased()
-        let lotWords = ["lot of", "collection", "assorted", "cards including", "different cards"]
-        return !lotWords.contains { value.contains($0) }
     }
 
     private static func firstPrice(in lines: [String]) -> Double? {
@@ -116,6 +109,12 @@ final class EbaySoldSearch: NSObject, WKNavigationDelegate {
     private var onInteractive: (([AuctionSale]) -> Void)?
     private var waiter: CheckedContinuation<EbayFetch, Never>?
     private var timeout: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
+    private var batchLimit = 10
+    private var buffered: [AuctionSale] = []
+    private var slabFilter = "Raw"
+    private var searchKeyword = ""
+    private var searchPage = 1
 
     private override init() {
         let configuration = WKWebViewConfiguration()
@@ -123,16 +122,38 @@ final class EbaySoldSearch: NSObject, WKNavigationDelegate {
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1100, height: 760), configuration: configuration)
         super.init()
         webView.navigationDelegate = self
-        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 
-    func fetch(keyword: String, cardName: String) async -> EbayFetch {
-        if interactive { return EbayFetch(sales: [], needsSignIn: true) }
-        let first = await load(keyword: keyword, cardName: cardName)
-        if first.needsSignIn { return first }
-        let graded = await load(keyword: keyword + " PSA", cardName: cardName)
-        if graded.needsSignIn { return first }
-        return EbayFetch(sales: dedupe(first.sales + graded.sales), needsSignIn: false)
+    func fetch(keyword: String, cardName: String, slab: String = "Raw", limit: Int = 10) async -> EbayFetch {
+        if interactive { cancelSignIn() }
+        buffered = []
+        searchKeyword = scopedKeyword(keyword, slab: slab)
+        searchPage = 1
+        return await load(keyword: searchKeyword, cardName: cardName, slab: slab, limit: limit, page: 1)
+    }
+
+    func fetchMore(keyword: String, cardName: String, slab: String = "Raw", limit: Int = 10) async -> EbayFetch {
+        if interactive { cancelSignIn() }
+        if !buffered.isEmpty {
+            let count = min(limit, buffered.count)
+            let next = Array(buffered.prefix(count))
+            buffered.removeFirst(count)
+            return EbayFetch(sales: next, needsSignIn: false)
+        }
+        guard searchPage < 6 else { return EbayFetch(sales: [], needsSignIn: false) }
+        searchPage += 1
+        let query = searchKeyword.isEmpty ? scopedKeyword(keyword, slab: slab) : searchKeyword
+        return await load(keyword: query, cardName: cardName, slab: slab, limit: limit, page: searchPage)
+    }
+
+    private func scopedKeyword(_ keyword: String, slab: String) -> String {
+        switch slab {
+        case "PSA": return keyword + " PSA"
+        case "CGC": return keyword + " CGC"
+        case "Other": return keyword
+        default: return keyword
+        }
     }
 
     func startSignIn(keyword: String, cardName: String, onSales: @escaping ([AuctionSale]) -> Void) {
@@ -143,38 +164,25 @@ final class EbaySoldSearch: NSObject, WKNavigationDelegate {
         collected = []
         pendingKeywords = [keyword + " PSA"]
         onInteractive = onSales
-        webView.load(URLRequest(url: soldURL(keyword)))
+        webView.load(URLRequest(url: soldURL(keyword, page: 1)))
+    }
+
+    func cancelSignIn() {
+        interactive = false
+        onInteractive = nil
+        pendingKeywords = []
+        collected = []
+        buffered = []
+        pageToken += 1
+        pollTask?.cancel()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        watch(token: pageToken)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        let token = pageToken
-        let url = webView.url?.absoluteString.lowercased() ?? ""
-        if url.contains("signin.ebay") || url.contains("splashui") || url.contains("/challenge") {
-            guard token == pageToken, !interactive else { return }
-            deliver(EbayFetch(sales: [], needsSignIn: true))
-            return
-        }
-        guard url.contains("/sch/") else { return }
-        Task { @MainActor in
-            let sales = await self.readSales()
-            guard token == self.pageToken else { return }
-            if self.interactive {
-                self.collected.append(contentsOf: sales)
-                if self.pendingKeywords.isEmpty {
-                    let done = self.dedupe(self.collected)
-                    let callback = self.onInteractive
-                    self.onInteractive = nil
-                    self.interactive = false
-                    callback?(done)
-                } else {
-                    let next = self.pendingKeywords.removeFirst()
-                    self.pageToken += 1
-                    self.webView.load(URLRequest(url: self.soldURL(next)))
-                }
-            } else {
-                self.deliver(EbayFetch(sales: sales, needsSignIn: false))
-            }
-        }
+        watch(token: pageToken)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -185,19 +193,107 @@ final class EbaySoldSearch: NSObject, WKNavigationDelegate {
         deliver(EbayFetch(sales: [], needsSignIn: false))
     }
 
-    private func load(keyword: String, cardName: String) async -> EbayFetch {
+    private func load(keyword: String, cardName: String, slab: String, limit: Int, page: Int) async -> EbayFetch {
         cancelWaiter()
         pageToken += 1
         self.cardName = cardName
+        slabFilter = slab
+        batchLimit = max(limit, 1)
         interactive = false
         return await withCheckedContinuation { continuation in
             waiter = continuation
+            let token = pageToken
             timeout = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(22))
-                self.deliver(EbayFetch(sales: [], needsSignIn: true))
+                try? await Task.sleep(for: .seconds(28))
+                guard token == self.pageToken, self.waiter != nil else { return }
+                let url = self.webView.url?.absoluteString.lowercased() ?? ""
+                if Self.signInWall(url) {
+                    self.deliver(EbayFetch(sales: [], needsSignIn: true))
+                } else {
+                    let sales = await self.readSales()
+                    self.deliver(EbayFetch(sales: self.taken(sales), needsSignIn: false))
+                }
             }
-            webView.load(URLRequest(url: soldURL(keyword)))
+            webView.load(URLRequest(url: soldURL(keyword, page: page)))
         }
+    }
+
+    private static func signInWall(_ url: String) -> Bool {
+        url.contains("signin.ebay") || url.contains("splashui") || url.contains("/challenge")
+    }
+
+    private func watch(token: Int) {
+        pollTask?.cancel()
+        pollTask = Task { @MainActor in
+            var latest: [AuctionSale] = []
+            for _ in 0..<20 {
+                if Task.isCancelled || token != self.pageToken { return }
+                let url = self.webView.url?.absoluteString.lowercased() ?? ""
+                if Self.signInWall(url) {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    continue
+                }
+                latest = await self.readSales()
+                if self.interactive {
+                    if !latest.isEmpty {
+                        self.accept(token: token, sales: latest)
+                        return
+                    }
+                } else if self.matching(latest).count >= self.batchLimit {
+                    self.accept(token: token, sales: latest)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            guard token == self.pageToken else { return }
+            let url = self.webView.url?.absoluteString.lowercased() ?? ""
+            if Self.signInWall(url) {
+                guard !self.interactive else { return }
+                self.deliver(EbayFetch(sales: [], needsSignIn: true))
+            } else if url.contains("/sch/") {
+                self.accept(token: token, sales: latest)
+            }
+        }
+    }
+
+    private func accept(token: Int, sales: [AuctionSale]) {
+        guard token == pageToken else { return }
+        if interactive {
+            collected.append(contentsOf: sales)
+            if pendingKeywords.isEmpty {
+                let done = dedupe(collected)
+                let callback = onInteractive
+                onInteractive = nil
+                interactive = false
+                callback?(done)
+            } else {
+                let next = pendingKeywords.removeFirst()
+                pageToken += 1
+                webView.load(URLRequest(url: soldURL(next, page: 1)))
+            }
+            return
+        }
+        deliver(EbayFetch(sales: taken(sales), needsSignIn: false))
+    }
+
+    private func matchesSlab(_ sale: AuctionSale) -> Bool {
+        if slabFilter == "Raw" { return true }
+        return sale.slab == slabFilter
+    }
+
+    private func matching(_ sales: [AuctionSale]) -> [AuctionSale] {
+        dedupe(sales).filter(matchesSlab)
+    }
+
+    private func taken(_ sales: [AuctionSale]) -> [AuctionSale] {
+        let ordered = matching(sales)
+        let lead = Array(ordered.prefix(batchLimit))
+        var seen = Set(lead.map(\.id))
+        seen.formUnion(buffered.map(\.id))
+        for sale in ordered.dropFirst(batchLimit) where seen.insert(sale.id).inserted {
+            buffered.append(sale)
+        }
+        return lead
     }
 
     private func readSales() async -> [AuctionSale] {
@@ -232,7 +328,7 @@ final class EbaySoldSearch: NSObject, WKNavigationDelegate {
         deliver(EbayFetch(sales: [], needsSignIn: false))
     }
 
-    private func soldURL(_ keyword: String) -> URL {
+    private func soldURL(_ keyword: String, page: Int) -> URL {
         let stored = UserDefaults.standard.string(forKey: BrowserCookies.ebayHostKey) ?? "www.ebay.com"
         let host = stored == "www.ebay.com.au" ? stored : "www.ebay.com"
         var components = URLComponents(string: "https://\(host)/sch/i.html")!
@@ -242,7 +338,8 @@ final class EbaySoldSearch: NSObject, WKNavigationDelegate {
             URLQueryItem(name: "LH_Complete", value: "1"),
             URLQueryItem(name: "_sop", value: "13"),
             URLQueryItem(name: "rt", value: "nc"),
-            URLQueryItem(name: "_ipg", value: "60")
+            URLQueryItem(name: "_ipg", value: "60"),
+            URLQueryItem(name: "_pgn", value: String(max(page, 1)))
         ]
         return components.url!
     }
@@ -284,6 +381,9 @@ struct EbayLoginSheet: View {
                 onSales(sales)
                 dismiss()
             }
+        }
+        .onDisappear {
+            EbaySoldSearch.shared.cancelSignIn()
         }
     }
 }

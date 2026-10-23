@@ -31,7 +31,10 @@ struct InventoryView: View {
                             .foregroundStyle(Theme.muted)
                     }
                     Spacer()
-                    if selectingBundle {
+                    if session.tradeOpen {
+                        Button("Choose cards to take") { session.section = .research }
+                            .buttonStyle(GoldButtonStyle())
+                    } else if selectingBundle {
                         Text("\(bundleIDs.count) selected")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.muted)
@@ -55,8 +58,12 @@ struct InventoryView: View {
                     } else {
                         Button("Select") { selectingBundle = true }
                             .buttonStyle(QuietButtonStyle())
-                        Button("Take trade") { session.openTrade() }
-                            .buttonStyle(QuietButtonStyle())
+                        Button("Take trade") {
+                            selectingBundle = false
+                            bundleIDs.removeAll()
+                            session.openTrade()
+                        }
+                        .buttonStyle(QuietButtonStyle())
                         Button("Add cards") { session.section = .research }
                             .buttonStyle(GoldButtonStyle())
                     }
@@ -125,7 +132,12 @@ struct InventoryView: View {
                     .menuStyle(.borderlessButton)
                     .frame(width: 36)
                 }
-                if selectingBundle {
+                if session.tradeOpen {
+                    Text("Click a card to give it in this trade. Click it again to take it off. Switch to Research and choose Take this for the cards you are receiving.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if selectingBundle {
                     Text("Select the cards in the bundle. Each card’s sale price is its share of the TCGPlayer market value, multiplied by what you sold the bundle for.")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.muted)
@@ -157,7 +169,7 @@ struct InventoryView: View {
                     .padding(.top, 16)
                 List(selection: $session.selectedLotID) {
                     ForEach(rows) { lot in
-                        lotRow(lot)
+                        inventoryRow(lot)
                             .tag(lot.id)
                             .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
                             .listRowSeparator(.hidden)
@@ -264,14 +276,41 @@ struct InventoryView: View {
         .padding(.horizontal, 8)
     }
 
+    @ViewBuilder
+    private func inventoryRow(_ lot: Lot) -> some View {
+        if session.tradeOpen {
+            Button {
+                toggleOutgoing(lot)
+            } label: {
+                lotRow(lot)
+            }
+            .buttonStyle(.plain)
+        } else {
+            lotRow(lot)
+        }
+    }
+
+    private func toggleOutgoing(_ lot: Lot) {
+        if session.tradeOffers.contains(where: { $0.id == lot.id }) {
+            session.tradeOffers.removeAll { $0.id == lot.id }
+        } else {
+            session.addTradeOffer(lot.id, available: lot.quantity)
+        }
+    }
+
     private func lotRow(_ lot: Lot) -> some View {
         let selected = session.selectedLotID == lot.id
         let quote = session.price(for: lot)
         let market = PortfolioMath.unitMarket(lot, quote: quote)
         let chosen = bundleIDs.contains(lot.id)
+        let giving = session.tradeOffers.contains { $0.id == lot.id }
         return HStack(spacing: 12) {
             HStack(spacing: 10) {
-                if selectingBundle {
+                if session.tradeOpen {
+                    Image(systemName: giving ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 16))
+                        .foregroundStyle(giving ? Theme.gold : Theme.faint)
+                } else if selectingBundle {
                     Button {
                         if chosen {
                             bundleIDs.remove(lot.id)
@@ -285,7 +324,7 @@ struct InventoryView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                CardThumb(urlString: lot.imageSmall, width: 36)
+                CardThumb(urlString: lot.imageSmall, width: 36, grade: lot.grade)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(lot.name)
                         .font(.system(size: 13, weight: .semibold))
@@ -321,24 +360,39 @@ struct InventoryView: View {
             GainText(amount: PortfolioMath.gainAmount(lot, quote: quote), ratio: PortfolioMath.gainRatio(lot, quote: quote))
                 .figure(12)
                 .frame(width: 96, alignment: .trailing)
-            HStack(spacing: 10) {
-                Button("Sell") {
-                    session.sellRequest = SellRequest(lotID: lot.id)
+            if session.tradeOpen {
+                Text(giving ? "Giving" : "Give this")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Theme.gold)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: 128, alignment: .trailing)
+            } else {
+                HStack(spacing: 10) {
+                    Button("Sell") {
+                        session.sellRequest = SellRequest(lotID: lot.id)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Theme.gold)
+                    Button("Remove") {
+                        session.removeRequest = RemoveRequest(lotID: lot.id)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Theme.muted)
+                    .help("Remove without selling. This does not count as a sale.")
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(Theme.gold)
-                Button("Remove") {
-                    session.removeRequest = RemoveRequest(lotID: lot.id)
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(Theme.muted)
-                .help("Remove without selling. This does not count as a sale.")
+                .frame(width: 128, alignment: .trailing)
             }
-            .frame(width: 128, alignment: .trailing)
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
-        .background(chosen || selected ? Theme.goldDim : Color.clear)
+        .background((session.tradeOpen ? giving : (chosen || selected)) ? Theme.goldDim : Color.clear)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(session.tradeOpen && giving ? Theme.gold.opacity(0.75) : Color.clear, lineWidth: 1)
+        )
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
     }
@@ -357,11 +411,13 @@ struct InventoryView: View {
         if library.collections.count > 1 {
             parts.insert(library.collectionName(for: lot.collectionID), at: 0)
         }
-        if lot.priceOverride != nil {
+        if let grade = lot.grade, !grade.isEmpty {
+            parts.append(grade)
+        } else if lot.priceOverride != nil {
             parts.append("Manual price")
         }
         let condition = CardCondition.resolve(lot.condition)
-        if condition != .nearMint {
+        if lot.grade == nil, condition != .nearMint {
             parts.append(condition.shortName)
         }
         return parts.joined(separator: " · ")

@@ -27,6 +27,7 @@ swiftc \
 cp "$ROOT/packaging/Info.plist" "$APP/Contents/Info.plist"
 
 cp "$ROOT/packaging/EmeraldaEmporium.png" "$RES/EmeraldaEmporium.png"
+cp "$ROOT/packaging/PSA10Slab.png" "$RES/PSA10Slab.png"
 
 ICONSET="$ROOT/dist/AppIcon.iconset"
 rm -rf "$ICONSET"

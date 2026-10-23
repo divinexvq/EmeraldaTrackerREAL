@@ -16,6 +16,8 @@ struct AddLotSheet: View {
     @State private var notes = ""
     @State private var newCollectionName = ""
     @State private var condition: CardCondition = .nearMint
+    @State private var grade: SlabGrade = .raw
+    @State private var marketInput = 0.0
 
     init(request: AddRequest, initialCollectionID: UUID) {
         self.request = request
@@ -31,7 +33,11 @@ struct AddLotSheet: View {
         let quote = request.card.priceMap[variant]
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
-                CardThumb(urlString: request.card.images?.small, width: 54)
+                CardThumb(
+                    urlString: request.card.images?.small,
+                    width: grade.isPSA10 ? 120 : 54,
+                    grade: grade.stored
+                )
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Add to inventory")
                         .font(.system(size: 12, weight: .semibold))
@@ -50,12 +56,20 @@ struct AddLotSheet: View {
                 }
             }
 
-            Picker("Condition", selection: $condition) {
-                ForEach(CardCondition.allCases) { item in
-                    Text(item.shortName).tag(item)
+            Picker("Grade", selection: $grade) {
+                ForEach(SlabGrade.allCases) { item in
+                    Text(item.rawValue).tag(item)
                 }
             }
-            .pickerStyle(.segmented)
+
+            if grade == .raw {
+                Picker("Condition", selection: $condition) {
+                    ForEach(CardCondition.allCases) { item in
+                        Text(item.shortName).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
 
             Picker("Collection", selection: $collectionID) {
                 ForEach(library.collections) { collection in
@@ -70,10 +84,19 @@ struct AddLotSheet: View {
                 Text("Quantity \(quantity)")
             }
 
-            CurrencyAmountField(title: "Price paid each", usd: $unitCost)
-            Text(costCaption(quote))
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.muted)
+            if grade == .raw {
+                CurrencyAmountField(title: "Price paid each", usd: $unitCost)
+                Text(costCaption(quote))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+            } else {
+                CurrencyAmountField(title: "Current market each", usd: $marketInput)
+                CurrencyAmountField(title: "Price paid each", usd: $unitCost)
+                Text("PSA prices are not on TCGPlayer. Type the current market and what you paid.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             DatePicker("Acquired", selection: $acquiredAt, displayedComponents: .date)
 
@@ -87,12 +110,20 @@ struct AddLotSheet: View {
                 Text(Money.usd(unitCost * Double(quantity)))
                     .figure(14, weight: .semibold)
             }
-            if let market = shownMarket(quote) {
+            if grade == .raw, let market = shownMarket(quote) {
                 HStack {
                     Text(condition == .nearMint ? "Market value" : "\(condition.shortName) price")
                         .foregroundStyle(Theme.muted)
                     Spacer()
                     Text(Money.usd(market * Double(quantity)))
+                        .figure(14, weight: .semibold)
+                }
+            } else if grade != .raw, marketInput > 0 {
+                HStack {
+                    Text("Market value")
+                        .foregroundStyle(Theme.muted)
+                    Spacer()
+                    Text(Money.usd(marketInput * Double(quantity)))
                         .figure(14, weight: .semibold)
                 }
             }
@@ -109,12 +140,13 @@ struct AddLotSheet: View {
                     .buttonStyle(QuietButtonStyle())
                 Button("Add to inventory") { commit() }
                     .buttonStyle(GoldButtonStyle())
-                    .disabled(quantity < 1 || unitCost < 0)
+                    .disabled(quantity < 1 || unitCost < 0 || (grade != .raw && marketInput <= 0))
             }
         }
         .padding(22)
         .frame(width: 440)
         .onChange(of: variant) { oldValue, newValue in
+            guard grade == .raw else { return }
             let previous = shownMarket(request.card.priceMap[oldValue])
             let stillAutomatic = unitCost == 0 || (previous != nil && abs(unitCost - (previous ?? 0)) < 0.001)
             if stillAutomatic {
@@ -122,13 +154,24 @@ struct AddLotSheet: View {
             }
         }
         .onChange(of: condition) { oldValue, newValue in
+            guard grade == .raw else { return }
             let previous = shownMarket(quote, condition: oldValue)
             let stillAutomatic = unitCost == 0 || (previous != nil && abs(unitCost - (previous ?? 0)) < 0.001)
             if stillAutomatic {
                 unitCost = shownMarket(quote, condition: newValue) ?? unitCost
             }
         }
-        .task(id: "\(request.card.id)|\(condition.rawValue)") {
+        .onChange(of: grade) { _, newValue in
+            if newValue == .raw {
+                unitCost = shownMarket(request.card.priceMap[variant]) ?? 0
+                marketInput = 0
+            } else {
+                unitCost = 0
+                marketInput = 0
+            }
+        }
+        .task(id: "\(request.card.id)|\(condition.rawValue)|\(grade.rawValue)") {
+            guard grade == .raw else { return }
             await session.ensureConditions(
                 cardID: request.card.id,
                 language: request.card.set.series == "Japan" ? "Japanese" : "English"
@@ -185,7 +228,9 @@ struct AddLotSheet: View {
             collectionID: destination,
             acquiredAt: acquiredAt,
             notes: notes,
-            condition: condition
+            condition: condition,
+            grade: grade,
+            market: grade == .raw ? nil : marketInput
         ) {
             session.showBanner(message)
             dismiss()
@@ -217,7 +262,7 @@ struct SellSheet: View {
             let profit = proceeds - cost
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 12) {
-                    CardThumb(urlString: lot.imageSmall, width: 54)
+                    CardThumb(urlString: lot.imageSmall, width: 54, grade: lot.grade)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Mark sold")
                             .font(.system(size: 12, weight: .semibold))
@@ -471,7 +516,7 @@ private struct CookiePasteSection: View {
             Text("eBay cookies")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.text)
-            Text("From a signed-in www.ebay.com request, copy the whole cookie header.")
+            Text("From a signed-in ebay.com or ebay.com.au request, copy the whole Cookie header.")
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.faint)
                 .fixedSize(horizontal: false, vertical: true)
