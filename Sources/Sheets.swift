@@ -35,7 +35,7 @@ struct AddLotSheet: View {
             HStack(spacing: 12) {
                 CardThumb(
                     urlString: request.card.images?.small,
-                    width: grade.isPSA10 ? 120 : 54,
+                    width: grade.slabAsset == nil ? 54 : 120,
                     grade: grade.stored
                 )
                 VStack(alignment: .leading, spacing: 3) {
