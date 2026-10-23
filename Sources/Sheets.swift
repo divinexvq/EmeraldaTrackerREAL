@@ -1,0 +1,504 @@
+import AppKit
+import SwiftUI
+
+struct AddLotSheet: View {
+    var request: AddRequest
+    var initialCollectionID: UUID
+    @Environment(Library.self) private var library
+    @Environment(Session.self) private var session
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var variant: String
+    @State private var quantity = 1
+    @State private var unitCost: Double
+    @State private var collectionID: UUID
+    @State private var acquiredAt = Date()
+    @State private var notes = ""
+    @State private var newCollectionName = ""
+    @State private var condition: CardCondition = .nearMint
+
+    init(request: AddRequest, initialCollectionID: UUID) {
+        self.request = request
+        self.initialCollectionID = initialCollectionID
+        _variant = State(initialValue: request.variant)
+        _collectionID = State(initialValue: initialCollectionID)
+        let quote = request.card.priceMap[request.variant]
+        _unitCost = State(initialValue: quote?.best ?? 0)
+    }
+
+    var body: some View {
+        let variants = availableVariants
+        let quote = request.card.priceMap[variant]
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                CardThumb(urlString: request.card.images?.small, width: 54)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Add to inventory")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.faint)
+                    Text(request.card.name)
+                        .font(.system(size: 18, weight: .semibold))
+                    Text(request.card.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+
+            Picker("Printing", selection: $variant) {
+                ForEach(variants, id: \.self) { key in
+                    Text(printingLabel(key)).tag(key)
+                }
+            }
+
+            Picker("Condition", selection: $condition) {
+                ForEach(CardCondition.allCases) { item in
+                    Text(item.shortName).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Picker("Collection", selection: $collectionID) {
+                ForEach(library.collections) { collection in
+                    Text(collection.name).tag(collection.id)
+                }
+            }
+
+            TextField("Or create a collection", text: $newCollectionName)
+                .textFieldStyle(.roundedBorder)
+
+            Stepper(value: $quantity, in: 1...500) {
+                Text("Quantity \(quantity)")
+            }
+
+            CurrencyAmountField(title: "Price paid each", usd: $unitCost)
+            Text(costCaption(quote))
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+
+            DatePicker("Acquired", selection: $acquiredAt, displayedComponents: .date)
+
+            TextField("Notes", text: $notes)
+                .textFieldStyle(.roundedBorder)
+
+            HStack {
+                Text("You paid")
+                    .foregroundStyle(Theme.muted)
+                Spacer()
+                Text(Money.usd(unitCost * Double(quantity)))
+                    .figure(14, weight: .semibold)
+            }
+            if let market = shownMarket(quote) {
+                HStack {
+                    Text(condition == .nearMint ? "Market value" : "\(condition.shortName) price")
+                        .foregroundStyle(Theme.muted)
+                    Spacer()
+                    Text(Money.usd(market * Double(quantity)))
+                        .figure(14, weight: .semibold)
+                }
+            }
+
+            if let show = library.activeShow {
+                Text("This buy is logged on \(show.name).")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.gold)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(QuietButtonStyle())
+                Button("Add to inventory") { commit() }
+                    .buttonStyle(GoldButtonStyle())
+                    .disabled(quantity < 1 || unitCost < 0)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
+        .onChange(of: variant) { oldValue, newValue in
+            let previous = shownMarket(request.card.priceMap[oldValue])
+            let stillAutomatic = unitCost == 0 || (previous != nil && abs(unitCost - (previous ?? 0)) < 0.001)
+            if stillAutomatic {
+                unitCost = shownMarket(request.card.priceMap[newValue]) ?? unitCost
+            }
+        }
+        .onChange(of: condition) { oldValue, newValue in
+            let previous = shownMarket(quote, condition: oldValue)
+            let stillAutomatic = unitCost == 0 || (previous != nil && abs(unitCost - (previous ?? 0)) < 0.001)
+            if stillAutomatic {
+                unitCost = shownMarket(quote, condition: newValue) ?? unitCost
+            }
+        }
+        .task(id: "\(request.card.id)|\(condition.rawValue)") {
+            await session.ensureConditions(
+                cardID: request.card.id,
+                language: request.card.set.series == "Japan" ? "Japanese" : "English"
+            )
+            let nm = request.card.priceMap[variant]?.market ?? request.card.priceMap[variant]?.best
+            if unitCost == 0 || (nm != nil && abs(unitCost - (nm ?? 0)) < 0.001),
+               let next = shownMarket(request.card.priceMap[variant]) {
+                unitCost = next
+            }
+        }
+    }
+
+    private var availableVariants: [String] {
+        let keys = VariantName.sorted(Array(request.card.priceMap.keys))
+        return keys.isEmpty ? ["normal"] : keys
+    }
+
+    private func printingLabel(_ key: String) -> String {
+        let name = VariantName.display(key)
+        if let price = request.card.priceMap[key]?.best {
+            return "\(name) · \(Money.usd(price))"
+        }
+        return name
+    }
+
+    private func shownMarket(_ quote: TCGPrice?, condition: CardCondition? = nil) -> Double? {
+        let selected = condition ?? self.condition
+        return ConditionPrice.value(
+            nmMarket: quote?.market ?? quote?.best,
+            condition: selected,
+            listing: session.conditionListing(cardID: request.card.id, condition: selected)
+        )
+    }
+
+    private func costCaption(_ quote: TCGPrice?) -> String {
+        if let market = shownMarket(quote) {
+            let name = condition == .nearMint ? "Market" : condition.shortName
+            return "\(name) is \(Money.usd(market)). Change this to what you actually paid."
+        }
+        return "Type what you paid. This card has no market price yet."
+    }
+
+    private func commit() {
+        var destination = collectionID
+        let typed = newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty, let created = library.createCollection(name: typed) {
+            destination = created
+        }
+        if let message = library.addLot(
+            card: request.card,
+            variant: variant,
+            quantity: quantity,
+            unitCost: unitCost,
+            collectionID: destination,
+            acquiredAt: acquiredAt,
+            notes: notes,
+            condition: condition
+        ) {
+            session.showBanner(message)
+            dismiss()
+        }
+    }
+}
+
+struct SellSheet: View {
+    var lotID: UUID
+    @Environment(Library.self) private var library
+    @Environment(Session.self) private var session
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var quantity: Int
+    @State private var unitPrice: Double
+    @State private var soldAt = Date()
+    @State private var notes = ""
+
+    init(lot: Lot, asking: Double?) {
+        lotID = lot.id
+        _quantity = State(initialValue: max(lot.quantity, 1))
+        _unitPrice = State(initialValue: asking ?? lot.averageCost)
+    }
+
+    var body: some View {
+        if let lot = library.lots.first(where: { $0.id == lotID }) {
+            let proceeds = unitPrice * Double(quantity)
+            let cost = lot.averageCost * Double(quantity)
+            let profit = proceeds - cost
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    CardThumb(urlString: lot.imageSmall, width: 54)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Mark sold")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.faint)
+                        Text(lot.name)
+                            .font(.system(size: 18, weight: .semibold))
+                        Text("\(lot.quantity) on hand · paid \(Money.usd(lot.averageCost)) each")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.muted)
+                    }
+                }
+
+                Stepper(value: $quantity, in: 1...max(lot.quantity, 1)) {
+                    Text("Sell \(quantity)")
+                }
+                CurrencyAmountField(title: "Sale price each", usd: $unitPrice)
+                Text("Starts at the listing price, which is a bit over market unless you set this card yourself.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.muted)
+                if let market = session.price(for: lot)?.best {
+                    Text("Latest fetched TCGPlayer market is \(Money.usd(market)). This number is not saved.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                }
+                DatePicker("Sold", selection: $soldAt, displayedComponents: .date)
+                TextField("Notes", text: $notes)
+                    .textFieldStyle(.roundedBorder)
+
+                VStack(spacing: 6) {
+                    summary("Proceeds", Money.usd(proceeds), Theme.text)
+                    summary("Cost", Money.usd(cost), Theme.muted)
+                    summary("Profit", Money.signedUSD(profit), profit >= 0 ? Theme.up : Theme.down)
+                }
+
+                Text("These copies leave inventory and the sale is added to Sold.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.faint)
+                if let show = library.activeShow {
+                    Text("This sale counts toward \(show.name).")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.gold)
+                }
+
+                HStack {
+                    Spacer()
+                    Button("Cancel") { dismiss() }
+                        .buttonStyle(QuietButtonStyle())
+                    Button("Record sale") {
+                        if let message = library.sell(
+                            id: lot.id,
+                            quantity: quantity,
+                            unitPrice: unitPrice,
+                            date: soldAt,
+                            notes: notes
+                        ) {
+                            if library.lots.contains(where: { $0.id == lot.id }) == false {
+                                session.selectedLotID = nil
+                            }
+                            session.showBanner(message)
+                            dismiss()
+                        }
+                    }
+                    .buttonStyle(GoldButtonStyle())
+                    .disabled(quantity < 1 || quantity > lot.quantity || unitPrice < 0)
+                }
+            }
+            .padding(22)
+            .frame(width: 440)
+        } else {
+            Text("That lot is no longer in inventory.")
+                .padding()
+        }
+    }
+
+    private func summary(_ label: String, _ value: String, _ color: Color) -> some View {
+        HStack {
+            Text(label).foregroundStyle(Theme.muted)
+            Spacer()
+            Text(value).figure(14, weight: .semibold).foregroundStyle(color)
+        }
+        .font(.system(size: 13))
+    }
+}
+
+struct RemoveSheet: View {
+    var lotID: UUID
+    @Environment(Library.self) private var library
+    @Environment(Session.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    @State private var quantity: Int
+
+    init(lot: Lot) {
+        lotID = lot.id
+        _quantity = State(initialValue: max(lot.quantity, 1))
+    }
+
+    var body: some View {
+        if let lot = library.lots.first(where: { $0.id == lotID }) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Remove without selling")
+                    .font(.system(size: 18, weight: .semibold))
+                Text("\(lot.name) · \(lot.quantity) on hand")
+                    .foregroundStyle(Theme.muted)
+                Stepper(value: $quantity, in: 1...max(lot.quantity, 1)) {
+                    Text("Remove \(quantity)")
+                }
+                Text("This does not count as a sale. Use it when a lot was added by mistake or you no longer want to track the copies.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.muted)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { dismiss() }
+                        .buttonStyle(QuietButtonStyle())
+                    Button("Remove without selling") {
+                        if let message = library.removeCopies(id: lot.id, quantity: quantity) {
+                            if !library.lots.contains(where: { $0.id == lot.id }) {
+                                session.selectedLotID = nil
+                            }
+                            session.showBanner(message)
+                            dismiss()
+                        }
+                    }
+                    .buttonStyle(GoldButtonStyle())
+                }
+            }
+            .padding(22)
+            .frame(width: 420)
+        }
+    }
+}
+
+struct SettingsView: View {
+    var libraryPath: String
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+            Text("Settings")
+                .font(.system(size: 20, weight: .semibold))
+            Text("Research sends your search to TCGPlayer and loads 100 cards at a time. Those prices are not saved.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider().overlay(Theme.line)
+
+            CookiePasteSection()
+
+            Divider().overlay(Theme.line)
+
+            Text("Currency")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.faint)
+            Picker("Currency", selection: Binding(
+                get: { CurrencyStore.shared.code },
+                set: { CurrencyStore.shared.code = $0 }
+            )) {
+                ForEach(CurrencyStore.choices) { choice in
+                    Text("\(choice.code) · \(choice.name)").tag(choice.code)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            Text("Amounts are stored in US dollars and shown in the currency you pick. A price you type is converted back to US dollars when it is saved.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if let warning = CurrencyStore.shared.warning {
+                Text(warning)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.gold)
+            } else if CurrencyStore.shared.code != "USD", !CurrencyStore.shared.rateDate.isEmpty {
+                Text("Rate date \(CurrencyStore.shared.rateDate).")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.faint)
+            }
+
+            Divider().overlay(Theme.line)
+
+            Text("Library")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.faint)
+            Text(libraryPath)
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.muted)
+                .textSelection(.enabled)
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: libraryPath)])
+            }
+            .buttonStyle(QuietButtonStyle())
+            Text("Research loads TCGPlayer market prices for that search only. They are not written into the library. What you paid, quantities, and sales are saved on this Mac.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            }
+            .padding(22)
+        }
+        .frame(width: 520, height: 680)
+        .task { await CurrencyStore.shared.refresh() }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct CookiePasteSection: View {
+    @State private var collectrPaste = ""
+    @State private var ebayPaste = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Cookies")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.faint)
+            Text("Paste a cookie from your own signed-in browser. It stays in this app and is not written into the library.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text("Collectr cookie")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.text)
+            Text("From app.getcollectr.com, copy the value of the cookie named collectrToken.")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.faint)
+                .fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $collectrPaste)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.text)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(height: 72)
+                .background(Theme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.line, lineWidth: 1))
+            Button("Save Collectr cookie") {
+                let pasted = collectrPaste
+                Task {
+                    if await SessionCookies.shared.saveCollectr(pasted) {
+                        collectrPaste = ""
+                    }
+                }
+            }
+            .buttonStyle(GoldButtonStyle(enabled: !collectrPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            .disabled(collectrPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if !SessionCookies.shared.collectrStatus.isEmpty {
+                Text(SessionCookies.shared.collectrStatus)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.gold)
+            }
+
+            Text("eBay cookies")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.text)
+            Text("From a signed-in www.ebay.com request, copy the whole cookie header.")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.faint)
+                .fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $ebayPaste)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Theme.text)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(height: 72)
+                .background(Theme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.line, lineWidth: 1))
+            Button("Save eBay cookies") {
+                let pasted = ebayPaste
+                Task {
+                    if await SessionCookies.shared.saveEbay(pasted) {
+                        ebayPaste = ""
+                    }
+                }
+            }
+            .buttonStyle(GoldButtonStyle(enabled: !ebayPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            .disabled(ebayPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if !SessionCookies.shared.ebayStatus.isEmpty {
+                Text(SessionCookies.shared.ebayStatus)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.gold)
+            }
+        }
+    }
+}

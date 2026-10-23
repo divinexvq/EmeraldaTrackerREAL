@@ -1,0 +1,369 @@
+import SwiftUI
+
+struct InventoryView: View {
+    @Environment(Library.self) private var library
+    @Environment(Session.self) private var session
+    @State private var creatingCollection = false
+    @State private var renamingCollection = false
+    @State private var deletingCollection = false
+    @State private var collectionName = ""
+    @State private var selectingBundle = false
+    @State private var bundleIDs: Set<UUID> = []
+    @State private var sellingBundle = false
+
+    var body: some View {
+        @Bindable var session = session
+        let rows = visibleLots
+        let units = rows.reduce(0) { $0 + $1.quantity }
+        let visibleIDs = Set(rows.map(\.id))
+        let allVisibleSelected = !visibleIDs.isEmpty && visibleIDs.isSubset(of: bundleIDs)
+        let selectedCollection = library.collections.first { $0.id.uuidString == session.collectionFilter }
+
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Inventory")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(Theme.text)
+                        Text("\(units) on hand · \(rows.count) \(rows.count == 1 ? "lot" : "lots")")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    Spacer()
+                    if selectingBundle {
+                        Text("\(bundleIDs.count) selected")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.muted)
+                        Button(allVisibleSelected ? "Deselect" : "Select all") {
+                            if allVisibleSelected {
+                                bundleIDs.subtract(visibleIDs)
+                            } else {
+                                bundleIDs.formUnion(visibleIDs)
+                            }
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .disabled(rows.isEmpty)
+                        Button("Cancel") {
+                            selectingBundle = false
+                            bundleIDs.removeAll()
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        Button("Sell as bundle") { sellingBundle = true }
+                            .buttonStyle(GoldButtonStyle(enabled: bundleIDs.count >= 2))
+                            .disabled(bundleIDs.count < 2)
+                    } else {
+                        Button("Select") { selectingBundle = true }
+                            .buttonStyle(QuietButtonStyle())
+                        Button("Take trade") { session.openTrade() }
+                            .buttonStyle(QuietButtonStyle())
+                        Button("Add cards") { session.section = .research }
+                            .buttonStyle(GoldButtonStyle())
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(Theme.faint)
+                        TextField("Filter inventory", text: $session.inventoryQuery)
+                            .textFieldStyle(.plain)
+                            .foregroundStyle(Theme.text)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Theme.surface2)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    Picker("Collection", selection: $session.collectionFilter) {
+                        Text("All collections").tag("all")
+                        ForEach(library.collections) { collection in
+                            Text(collection.name).tag(collection.id.uuidString)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(width: 180)
+
+                    Picker("Sort", selection: $session.inventorySort) {
+                        ForEach(InventorySort.allCases) { sort in
+                            Text(sort.title).tag(sort)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(width: 130)
+
+                    Stepper(value: Binding(
+                        get: { ListSettings.shared.markupPercent },
+                        set: { ListSettings.shared.setMarkup($0) }
+                    ), in: 0...100, step: 5) {
+                        Text("List +\(Int(ListSettings.shared.markupPercent.rounded()))%")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.muted)
+                    }
+                    .help("Listing prices start this far above the market price, in the currency you are viewing. At $5 and under they step up to $1, $1.50, $2.50, $3.50, $4.50, or $5. Up to $50 they round to the nearest dollar. Over $50 they round to the nearest $5. A price you type on a card replaces it.")
+
+                    Menu {
+                        Button("New collection…") {
+                            collectionName = ""
+                            creatingCollection = true
+                        }
+                        if let selectedCollection {
+                            Button("Rename \(selectedCollection.name)…") {
+                                collectionName = selectedCollection.name
+                                renamingCollection = true
+                            }
+                            if library.collections.count > 1 {
+                                Button("Delete \(selectedCollection.name)", role: .destructive) {
+                                    deletingCollection = true
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "folder.badge.plus")
+                            .frame(width: 28, height: 28)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .frame(width: 36)
+                }
+                if selectingBundle {
+                    Text("Select the cards in the bundle. Each card’s sale price is its share of the TCGPlayer market value, multiplied by what you sold the bundle for.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(28)
+            .padding(.bottom, 0)
+
+            if library.lots.isEmpty {
+                EmptyState(
+                    title: "No cards yet",
+                    message: "Research a card and add it to a collection. Each purchase stays as its own lot, so a sale uses the cost of that lot.",
+                    button: "Research cards"
+                ) {
+                    session.section = .research
+                }
+                .padding(28)
+                Spacer()
+            } else if rows.isEmpty {
+                Text("Nothing in inventory matches this filter.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.muted)
+                    .padding(28)
+                Spacer()
+            } else {
+                columnHeader
+                    .padding(.horizontal, 28)
+                    .padding(.top, 16)
+                List(selection: $session.selectedLotID) {
+                    ForEach(rows) { lot in
+                        lotRow(lot)
+                            .tag(lot.id)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .background(Theme.bg)
+        .task(id: library.lots.map { "\($0.id.uuidString):\($0.condition ?? "NM")" }.joined(separator: "|")) {
+            let pending = Set(library.lots.compactMap { lot -> String? in
+                guard (lot.marketPrice ?? 0) <= 0 else { return nil }
+                return lot.cardID
+            })
+            for id in pending {
+                await session.ensureCard(id: id, using: library)
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+            if !pending.isEmpty {
+                library.captureSnapshot()
+            }
+        }
+        .alert("New collection", isPresented: $creatingCollection) {
+            TextField("Name", text: $collectionName)
+            Button("Create") {
+                if let id = library.createCollection(name: collectionName) {
+                    session.collectionFilter = id.uuidString
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Rename collection", isPresented: $renamingCollection) {
+            TextField("Name", text: $collectionName)
+            Button("Rename") {
+                if let selectedCollection {
+                    library.renameCollection(id: selectedCollection.id, name: collectionName)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Lots in this collection keep their place.")
+        }
+        .confirmationDialog(
+            "Delete \(selectedCollection?.name ?? "this collection")?",
+            isPresented: $deletingCollection,
+            titleVisibility: .visible
+        ) {
+            Button("Delete collection", role: .destructive) {
+                if let selectedCollection {
+                    library.deleteCollection(id: selectedCollection.id)
+                    session.collectionFilter = "all"
+                    if let selected = session.selectedLotID, !library.lots.contains(where: { $0.id == selected }) {
+                        session.selectedLotID = nil
+                    }
+                    bundleIDs.formIntersection(Set(library.lots.map(\.id)))
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Cards in this collection are removed from inventory. This is not a sale. Sales history stays as it is.")
+        }
+        .sheet(isPresented: $sellingBundle) {
+            SellBundleSheet(lotIDs: Array(bundleIDs), lots: library.lots) {
+                bundleIDs.removeAll()
+                selectingBundle = false
+            }
+        }
+    }
+
+    private var visibleLots: [Lot] {
+        let query = session.inventoryQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var rows = library.lots
+        if let id = UUID(uuidString: session.collectionFilter) {
+            rows = rows.filter { $0.collectionID == id }
+        }
+        if !query.isEmpty {
+            rows = rows.filter { lot in
+                lot.name.lowercased().contains(query)
+                    || lot.setName.lowercased().contains(query)
+                    || lot.number.lowercased().contains(query)
+                    || VariantName.display(lot.variant).lowercased().contains(query)
+                    || library.collectionName(for: lot.collectionID).lowercased().contains(query)
+            }
+        }
+        return PortfolioMath.sorted(rows, by: session.inventorySort, quote: session.price(for:))
+    }
+
+    private var columnHeader: some View {
+        HStack(spacing: 12) {
+            Text("Card")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Qty").frame(width: 48, alignment: .trailing)
+            Text("Paid").frame(width: 88, alignment: .trailing)
+            Text("Market").frame(width: 88, alignment: .trailing)
+            Text("List").frame(width: 88, alignment: .trailing)
+            Text("Value").frame(width: 96, alignment: .trailing)
+            Text("Gain").frame(width: 96, alignment: .trailing)
+            Color.clear.frame(width: 128, height: 1)
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(Theme.faint)
+        .padding(.horizontal, 8)
+    }
+
+    private func lotRow(_ lot: Lot) -> some View {
+        let selected = session.selectedLotID == lot.id
+        let quote = session.price(for: lot)
+        let market = PortfolioMath.unitMarket(lot, quote: quote)
+        let chosen = bundleIDs.contains(lot.id)
+        return HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                if selectingBundle {
+                    Button {
+                        if chosen {
+                            bundleIDs.remove(lot.id)
+                        } else {
+                            bundleIDs.insert(lot.id)
+                        }
+                    } label: {
+                        Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 16))
+                            .foregroundStyle(chosen ? Theme.gold : Theme.faint)
+                    }
+                    .buttonStyle(.plain)
+                }
+                CardThumb(urlString: lot.imageSmall, width: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(lot.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(subtitle(for: lot))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.faint)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("\(lot.quantity)")
+                .figure(13)
+                .foregroundStyle(Theme.text)
+                .frame(width: 48, alignment: .trailing)
+            Text(Money.usd(lot.averageCost))
+                .figure(13)
+                .foregroundStyle(Theme.muted)
+                .frame(width: 88, alignment: .trailing)
+            Text(market.map(Money.usd) ?? "—")
+                .figure(13)
+                .foregroundStyle(lot.priceOverride == nil ? Theme.text : Theme.gold)
+                .frame(width: 88, alignment: .trailing)
+            Text(listLabel(lot, market: market))
+                .figure(13, weight: lot.listPrice == nil ? .regular : .semibold)
+                .foregroundStyle(lot.listPrice == nil ? Theme.text : Theme.gold)
+                .frame(width: 88, alignment: .trailing)
+            Text(Money.usd(PortfolioMath.value(lot, quote: quote)))
+                .figure(13, weight: .semibold)
+                .foregroundStyle(Theme.text)
+                .frame(width: 96, alignment: .trailing)
+            GainText(amount: PortfolioMath.gainAmount(lot, quote: quote), ratio: PortfolioMath.gainRatio(lot, quote: quote))
+                .figure(12)
+                .frame(width: 96, alignment: .trailing)
+            HStack(spacing: 10) {
+                Button("Sell") {
+                    session.sellRequest = SellRequest(lotID: lot.id)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Theme.gold)
+                Button("Remove") {
+                    session.removeRequest = RemoveRequest(lotID: lot.id)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Theme.muted)
+                .help("Remove without selling. This does not count as a sale.")
+            }
+            .frame(width: 128, alignment: .trailing)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .background(chosen || selected ? Theme.goldDim : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    private func listLabel(_ lot: Lot, market: Double?) -> String {
+        guard let display = ListPrice.displayAmount(
+            listPriceUSD: lot.listPrice,
+            marketUSD: market,
+            markupPercent: ListSettings.shared.markupPercent
+        ) else { return "—" }
+        return ListPrice.format(display)
+    }
+
+    private func subtitle(for lot: Lot) -> String {
+        var parts = [lot.setName, lot.numberLabel, VariantName.display(lot.variant)]
+        if library.collections.count > 1 {
+            parts.insert(library.collectionName(for: lot.collectionID), at: 0)
+        }
+        if lot.priceOverride != nil {
+            parts.append("Manual price")
+        }
+        let condition = CardCondition.resolve(lot.condition)
+        if condition != .nearMint {
+            parts.append(condition.shortName)
+        }
+        return parts.joined(separator: " · ")
+    }
+}
