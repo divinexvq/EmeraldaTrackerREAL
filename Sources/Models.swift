@@ -52,7 +52,14 @@ enum SlabGrade: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var isPSA10: Bool { self == .psa10 }
+    var slabAsset: String? {
+        switch self {
+        case .psa10: return "PSA10Slab"
+        case .psa9: return "PSA9Slab"
+        case .psa8: return "PSA8Slab"
+        default: return nil
+        }
+    }
 
     var stored: String? { self == .raw ? nil : rawValue }
 

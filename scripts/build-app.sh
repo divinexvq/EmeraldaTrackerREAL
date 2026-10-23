@@ -28,6 +28,8 @@ cp "$ROOT/packaging/Info.plist" "$APP/Contents/Info.plist"
 
 cp "$ROOT/packaging/EmeraldaEmporium.png" "$RES/EmeraldaEmporium.png"
 cp "$ROOT/packaging/PSA10Slab.png" "$RES/PSA10Slab.png"
+cp "$ROOT/packaging/PSA9Slab.png" "$RES/PSA9Slab.png"
+cp "$ROOT/packaging/PSA8Slab.png" "$RES/PSA8Slab.png"
 
 ICONSET="$ROOT/dist/AppIcon.iconset"
 rm -rf "$ICONSET"
