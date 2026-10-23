@@ -61,7 +61,10 @@ enum SlabGrade: String, CaseIterable, Identifiable {
         case .psa6: return "PSA6Slab"
         case .psa5: return "PSA5Slab"
         case .psa4: return "PSA4Slab"
-        default: return nil
+        case .psa3: return "PSA3Slab"
+        case .psa2: return "PSA2Slab"
+        case .psa1: return "PSA1Slab"
+        case .raw: return nil
         }
     }
 
