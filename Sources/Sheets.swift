@@ -35,7 +35,7 @@ struct AddLotSheet: View {
             HStack(spacing: 12) {
                 CardThumb(
                     urlString: request.card.images?.small,
-                    width: grade.isPSA10 ? 120 : 54,
+                    width: grade == .raw ? 54 : 120,
                     grade: grade.stored
                 )
                 VStack(alignment: .leading, spacing: 3) {
@@ -197,6 +197,12 @@ struct AddLotSheet: View {
         return name
     }
 
+    /// The condition's own TCGPlayer listing. Near Mint uses the printing's market instead.
+    private var playedMarket: Double? {
+        guard condition != .nearMint else { return nil }
+        return session.conditionListing(cardID: request.card.id, condition: condition)
+    }
+
     private func shownMarket(_ quote: TCGPrice?, condition: CardCondition? = nil) -> Double? {
         let selected = condition ?? self.condition
         return ConditionPrice.value(
@@ -230,7 +236,7 @@ struct AddLotSheet: View {
             notes: notes,
             condition: condition,
             grade: grade,
-            market: grade == .raw ? nil : marketInput
+            market: grade == .raw ? playedMarket : marketInput
         ) {
             session.showBanner(message)
             dismiss()

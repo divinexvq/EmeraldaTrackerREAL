@@ -22,7 +22,7 @@ struct RootView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if session.bundleOpen && session.section == .research && !session.tradeOpen {
+                if session.bundleOpen && (session.section == .research || session.section == .photo) && !session.tradeOpen {
                     Rectangle().fill(Theme.line).frame(width: 1)
                     BundleColumn()
                         .frame(width: 440)
@@ -110,6 +110,8 @@ struct RootView: View {
             ResearchView()
         case .shows:
             ShowsView()
+        case .photo:
+            PhotoIDView()
         }
     }
 
@@ -129,7 +131,7 @@ struct RootView: View {
             return session.selectedSaleID.flatMap { id in library.sales.first { $0.id == id } } != nil
         case .research:
             return session.selectedCard != nil
-        case .portfolio, .inventory, .shows:
+        case .portfolio, .inventory, .shows, .photo:
             return false
         }
     }

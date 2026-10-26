@@ -327,9 +327,9 @@ private struct LotInspector: View {
     private func conditionNote(_ lot: Lot) -> String {
         let condition = CardCondition.resolve(lot.condition)
         if session.conditionListing(cardID: lot.cardID, condition: condition) != nil || (lot.marketPrice ?? 0) > 0 {
-            return "\(condition.shortName) uses the lowest TCGPlayer listing for that condition. Shipping is separate."
+            return "\(condition.shortName) market is the lowest TCGPlayer listing for that condition. Shipping is separate."
         }
-        return "Loading the \(condition.shortName) price. Until it arrives, this card uses the Near Mint market."
+        return "Loading the \(condition.shortName) price from TCGPlayer."
     }
 
     private func listingRow(_ lot: Lot, market: Double?) -> some View {

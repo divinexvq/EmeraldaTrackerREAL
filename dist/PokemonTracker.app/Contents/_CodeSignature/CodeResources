@@ -12,9 +12,77 @@
 		<data>
 		mjfT/TmVD6WTptQmg+xf9hx4SZ8=
 		</data>
+		<key>Resources/FirstEditionStamp.png</key>
+		<data>
+		BbiqbIUo3td7BT3+5oxhSJ2+SiE=
+		</data>
 		<key>Resources/PSA10Slab.png</key>
 		<data>
 		WmRgdB2NIIjnHZP9YozMKVlISZs=
+		</data>
+		<key>Resources/PSA1Slab.png</key>
+		<data>
+		63pGOKrVi+ZbFKGbYUNFID05FaE=
+		</data>
+		<key>Resources/PSA2Slab.png</key>
+		<data>
+		dYhK2pTtsKaH5amDnSzukRnenWY=
+		</data>
+		<key>Resources/PSA3Slab.png</key>
+		<data>
+		/Rb1CxMo0M2I0j4f4rKoMPsM86c=
+		</data>
+		<key>Resources/PSA4Slab.png</key>
+		<data>
+		I5Az4mIv1Gbir3RPdI/zgEAVxQY=
+		</data>
+		<key>Resources/PSA5Slab.png</key>
+		<data>
+		kTzrXaJ+63yciPDFXRW2AZX0wI0=
+		</data>
+		<key>Resources/PSA6Slab.png</key>
+		<data>
+		76tkk4tvnnta5X/6AMEsjqDFOOQ=
+		</data>
+		<key>Resources/PSA7Slab.png</key>
+		<data>
+		fL+5/j/cKXn51hKzTeYw0C9Wy7Q=
+		</data>
+		<key>Resources/PSA8Slab.png</key>
+		<data>
+		WxeWBqi73pU477IwyI828YGg68E=
+		</data>
+		<key>Resources/PSA9Slab.png</key>
+		<data>
+		Xu+P3K6MT4VpmQ0pL5RipK/ZMJk=
+		</data>
+		<key>Resources/PhotoID/CardCLIP.mlmodelc/analytics/coremldata.bin</key>
+		<data>
+		V78DQs7B9NTc2uz6YjzOiSm42SU=
+		</data>
+		<key>Resources/PhotoID/CardCLIP.mlmodelc/coremldata.bin</key>
+		<data>
+		wA8RGiv1pr8kQDME0971QRRzICo=
+		</data>
+		<key>Resources/PhotoID/CardCLIP.mlmodelc/model.mil</key>
+		<data>
+		K5ta0eJbDyEAtnlyf/D3DhiiyKU=
+		</data>
+		<key>Resources/PhotoID/CardCLIP.mlmodelc/weights/weight.bin</key>
+		<data>
+		5kyeAkFbPAYd+GCR5j6kGXzjBFY=
+		</data>
+		<key>Resources/PhotoID/CardEmbeddings.f16</key>
+		<data>
+		GfluG7pgSqrvn1JQcjfWgbdEc7U=
+		</data>
+		<key>Resources/PhotoID/CardIndex.json</key>
+		<data>
+		zq32dF2Wbb48yGJzuS+dZj6coBA=
+		</data>
+		<key>Resources/PokemonNames.json</key>
+		<data>
+		5nd0zrN0MSNYPZRW9vdlaar+jZQ=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -33,11 +101,130 @@
 			KMaLcoROw0kd0NlaPZsJsTFPPzmRaqOPeXfx21sbcjg=
 			</data>
 		</dict>
+		<key>Resources/FirstEditionStamp.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			gnUqcMwfi+mKB4uK9Bvnme1MOEHBRDCl2Br6bEIBQXM=
+			</data>
+		</dict>
 		<key>Resources/PSA10Slab.png</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			9FOlDe3EyZOEdPd14PTPBu/1xcQf+Dz6R6Ib7g+apVs=
+			</data>
+		</dict>
+		<key>Resources/PSA1Slab.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			ZU3tJIqRLNgEY4DmG3A247RCU53LzWMf9fgmltWKN1o=
+			</data>
+		</dict>
+		<key>Resources/PSA2Slab.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			/26lQEnWbnB/ujKUjcbSP9zNo08OmQL36qAy6QgRDrI=
+			</data>
+		</dict>
+		<key>Resources/PSA3Slab.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			QCaOGnZ0arHTM3Kj5UGgYwrXJfMNkXE8q2Eiwu10zxY=
+			</data>
+		</dict>
+		<key>Resources/PSA4Slab.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			1ZqLivAQYYUWoY7eSTg7SgATc/DIJYN+1xznTiQdxwE=
+			</data>
+		</dict>
+		<key>Resources/PSA5Slab.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			IrjBW5idH1Jd/DBhROiPkdU6cHNMMsdTgDzQE/MIqQI=
+			</data>
+		</dict>
+		<key>Resources/PSA6Slab.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			vAP7XsiqTaAE+sEczWyLZO87oWO4ZcSXDWutnKPMWM8=
+			</data>
+		</dict>
+		<key>Resources/PSA7Slab.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			XzRr3kDfHbgJU7aFkA8dgUf4YxJY8q44A3M4Q0N40ho=
+			</data>
+		</dict>
+		<key>Resources/PSA8Slab.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			alBhxlgjIBgoun16HSe50ppDA7p2APA8a1hMmTgswZs=
+			</data>
+		</dict>
+		<key>Resources/PSA9Slab.png</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			OCD4Wa8IxdJSx7nlKcWgw1ZINeLZxa/j/eUi40Xjv5g=
+			</data>
+		</dict>
+		<key>Resources/PhotoID/CardCLIP.mlmodelc/analytics/coremldata.bin</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			GfozHOBAM/rEkCKy9d2cH5mN2QgFfN0UGEjjMsEWZKQ=
+			</data>
+		</dict>
+		<key>Resources/PhotoID/CardCLIP.mlmodelc/coremldata.bin</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			UltLTcEgL1OGgCrojJwXdOWh7PS+NH22ubsgSmCWLUY=
+			</data>
+		</dict>
+		<key>Resources/PhotoID/CardCLIP.mlmodelc/model.mil</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			Dxpf9R3rChZ+ExgxzOZxcvNMXS4p5nvmVkTYMzGfZvQ=
+			</data>
+		</dict>
+		<key>Resources/PhotoID/CardCLIP.mlmodelc/weights/weight.bin</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			MISigg6Bi7aZZmgDtQpKBQ0a0MSCVYP+JRcVwL4FiUc=
+			</data>
+		</dict>
+		<key>Resources/PhotoID/CardEmbeddings.f16</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			mjdy7qPYdiwMC5451bICLiKj9gNwBsdH5hsuIDih3Jo=
+			</data>
+		</dict>
+		<key>Resources/PhotoID/CardIndex.json</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			+Wf2PwZqUIYCI+vWGfkp+gOg7hCFm8x8JRGVkQzkUOk=
+			</data>
+		</dict>
+		<key>Resources/PokemonNames.json</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			fCEr85yT4Zc4RSAz06tmxQjBB8KBvsCjLG0H31q3BSg=
 			</data>
 		</dict>
 	</dict>

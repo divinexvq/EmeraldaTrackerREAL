@@ -1,0 +1,3 @@
+# Photo ID card library and model (about 110 MB). Rebuild with scripts/make-photo-id-data.sh.
+packaging/PhotoID/
+dist/PokemonTracker.app/Contents/Resources/PhotoID/

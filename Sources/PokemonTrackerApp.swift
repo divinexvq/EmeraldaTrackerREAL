@@ -27,6 +27,38 @@ struct PokemonTrackerApp: App {
                 exit(saved && missing.isEmpty ? 0 : 1)
             }
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--translate-names") {
+            // Each argument is a printed name, optionally with "@year" for the copyright year.
+            for argument in CommandLine.arguments[CommandLine.arguments.index(after: flag)...] {
+                let parts = argument.split(separator: "@", maxSplits: 1).map(String.init)
+                let year = parts.count > 1 ? Int(parts[1]) : nil
+                print("\(argument) → \(PokemonNames.english(fromPrinted: parts[0], copyrightYear: year) ?? "?")")
+            }
+            exit(0)
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--find-cards") {
+            let paths = Array(CommandLine.arguments[CommandLine.arguments.index(after: flag)...])
+            Task { @MainActor in
+                exit(await PhotoIDCommand.find(paths: paths))
+            }
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--photo-memory") {
+            _ = flag
+            Task { @MainActor in
+                exit(PhotoIDCommand.memoryCheck())
+            }
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--identify-photo") {
+            let paths = Array(CommandLine.arguments[CommandLine.arguments.index(after: flag)...])
+            Task { @MainActor in
+                exit(await PhotoIDCommand.run(paths: paths))
+            }
+        }
+        if CommandLine.arguments.contains("--phone-photo-check") {
+            Task { @MainActor in
+                exit(await PhonePhotoServer.check())
+            }
+        }
         if CommandLine.arguments.contains("--self-check") {
             Task { @MainActor in
                 let code = await SelfCheck.run(library: library)
@@ -46,6 +78,7 @@ struct PokemonTrackerApp: App {
         .defaultSize(width: 1500, height: 860)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            ImportFromDevicesCommands()
             CommandMenu("Library") {
                 Button("Refresh Market Prices") {
                     Task { await session.refreshAll(using: library) }

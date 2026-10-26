@@ -8,9 +8,20 @@ enum SlabArt {
     static let windowW: CGFloat = 473.0 / 616.0
     static let windowH: CGFloat = 664.0 / 1024.0
 
-    static let psa10: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "PSA10Slab", withExtension: "png") else { return nil }
-        return NSImage(contentsOf: url)
+    static func image(for grade: SlabGrade) -> NSImage? {
+        guard let name = grade.slabResource else { return nil }
+        return images[name]
+    }
+
+    private static let images: [String: NSImage] = {
+        var loaded: [String: NSImage] = [:]
+        for grade in SlabGrade.allCases {
+            guard let name = grade.slabResource,
+                  let url = Bundle.main.url(forResource: name, withExtension: "png"),
+                  let image = NSImage(contentsOf: url) else { continue }
+            loaded[name] = image
+        }
+        return loaded
     }()
 }
 
@@ -22,7 +33,7 @@ struct CardThumb: View {
     private var height: CGFloat { width * 1.4 }
 
     var body: some View {
-        if SlabGrade.resolve(grade).isPSA10, let slab = SlabArt.psa10 {
+        if let slab = SlabArt.image(for: SlabGrade.resolve(grade)) {
             slabbed(slab)
         } else {
             rawCard

@@ -103,7 +103,7 @@ struct BundleColumn: View {
             .font(.system(size: 12))
 
             if session.bundleLines.isEmpty {
-                Text("Search for a card, then choose Add to bundle.")
+                Text("Search for a card, or identify photos, then choose Add to bundle.")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -328,6 +328,13 @@ struct BundleColumn: View {
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
+    /// Price saved for a raw card that is not Near Mint: a typed estimate, otherwise that condition's listing.
+    private func playedMarket(_ line: BundleLine) -> Double? {
+        guard SlabGrade.resolve(line.grade) == .raw, CardCondition.resolve(line.condition) != .nearMint else { return nil }
+        if let estimate = line.estimate, estimate > 0 { return estimate }
+        return session.conditionListing(cardID: line.card.id, condition: CardCondition.resolve(line.condition))
+    }
+
     private func basis(_ line: BundleLine) -> Double? {
         if SlabGrade.resolve(line.grade) != .raw {
             guard let estimate = line.estimate, estimate > 0 else { return nil }
@@ -376,7 +383,8 @@ struct BundleColumn: View {
             guard let cost = byID[line.id] else { return nil }
             let graded = SlabGrade.resolve(line.grade) != .raw
             let list = graded || line.estimate == nil ? nil : ListPrice.storedUSD(listPriceUSD: nil, marketUSD: basis(line), markupPercent: markup)
-            return (line.card, line.variant, line.quantity, cost.unitCost, list, graded ? nil : line.condition, graded ? line.grade : nil, graded ? basis(line) : nil)
+            let market = graded ? basis(line) : playedMarket(line)
+            return (line.card, line.variant, line.quantity, cost.unitCost, list, graded ? nil : line.condition, graded ? line.grade : nil, market)
         }
         guard lines.count == session.bundleLines.count,
               let message = library.addBundle(lines: lines, collectionID: destination, acquiredAt: acquiredAt) else { return }

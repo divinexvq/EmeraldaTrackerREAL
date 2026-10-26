@@ -374,6 +374,13 @@ struct TradeColumn: View {
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
+    /// Price saved for a card that is not Near Mint: a typed estimate, otherwise that condition's listing.
+    private func playedMarket(_ line: TradeLine) -> Double? {
+        guard CardCondition.resolve(line.condition) != .nearMint else { return nil }
+        if let estimate = line.estimate, estimate > 0 { return estimate }
+        return session.conditionListing(cardID: line.card.id, condition: CardCondition.resolve(line.condition))
+    }
+
     private func basis(_ line: TradeLine) -> Double? {
         if let estimate = line.estimate, estimate > 0 { return estimate }
         return ConditionPrice.value(
@@ -399,9 +406,9 @@ struct TradeColumn: View {
         if !typed.isEmpty, let created = library.createCollection(name: typed) {
             destination = created
         }
-        let lines = session.tradeLines.compactMap { line -> (card: RemoteCard, variant: String, quantity: Int, unitCost: Double, condition: String?)? in
+        let lines = session.tradeLines.compactMap { line -> (card: RemoteCard, variant: String, quantity: Int, unitCost: Double, condition: String?, market: Double?)? in
             guard let market = basis(line) else { return nil }
-            return (line.card, line.variant, line.quantity, TradeCost.unitCost(market: market, percent: percent), line.condition)
+            return (line.card, line.variant, line.quantity, TradeCost.unitCost(market: market, percent: percent), line.condition, playedMarket(line))
         }
         let outgoing = session.tradeOffers.compactMap { offer -> (id: UUID, quantity: Int, unitPrice: Double)? in
             guard let market = offerBasis(offer) else { return nil }

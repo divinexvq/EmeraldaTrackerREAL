@@ -120,6 +120,11 @@ final class Session {
         addRequest = AddRequest(card: card, variant: variant)
     }
 
+    func beginAdd(_ card: RemoteCard, variant: String) {
+        detailCache[card.id] = card
+        addRequest = AddRequest(card: card, variant: variant)
+    }
+
     func openBundle() {
         closeTrade()
         section = .research
@@ -133,20 +138,22 @@ final class Session {
         bundlePaidCustom = false
     }
 
-    func addToBundle(_ card: RemoteCard) {
+    func addToBundle(_ card: RemoteCard, variant: String? = nil, market: Double? = nil) {
         detailCache[card.id] = card
         bundleOpen = true
-        section = .research
-        let variant = VariantName.preferred(in: card.priceMap, rarity: card.rarity)
+        if section != .photo { section = .research }
+        let variant = variant
+            ?? VariantName.preferred(in: card.priceMap, rarity: card.rarity)
             ?? VariantName.sorted(Array(card.priceMap.keys)).first
             ?? "normal"
         if let index = bundleLines.firstIndex(where: { $0.card.id == card.id && $0.variant == variant }) {
             var line = bundleLines[index]
             line.quantity = min(500, line.quantity + 1)
+            if line.estimate == nil, let market, market > 0 { line.estimate = market }
             bundleLines[index] = line
             return
         }
-        bundleLines.append(BundleLine(card: card, variant: variant, quantity: 1, estimate: nil))
+        bundleLines.append(BundleLine(card: card, variant: variant, quantity: 1, estimate: market.flatMap { $0 > 0 ? $0 : nil }))
     }
 
     func openTrade() {
@@ -207,6 +214,16 @@ final class Session {
             let market = lot.priceOverride ?? lot.marketPrice
             guard let market, market > 0 else { return nil }
             return TCGPrice(low: nil, mid: nil, high: nil, market: market, directLow: nil)
+        }
+        let condition = CardCondition.resolve(lot.condition)
+        if condition != .nearMint {
+            if let listing = conditionListing(cardID: lot.cardID, condition: condition) {
+                return TCGPrice(low: nil, mid: nil, high: nil, market: listing, directLow: nil)
+            }
+            if let market = lot.marketPrice, market > 0 {
+                return TCGPrice(low: nil, mid: nil, high: nil, market: market, directLow: nil)
+            }
+            return nil
         }
         if let market = lot.marketPrice, market > 0 {
             return TCGPrice(low: lot.lowPrice, mid: lot.midPrice, high: lot.highPrice, market: market, directLow: nil)
@@ -335,11 +352,13 @@ final class Session {
         for lot in library.lots where cardIDs.contains(lot.cardID) {
             if SlabGrade.resolve(lot.grade) != .raw { continue }
             let card = detailCache[lot.cardID]
-            let raw = card.flatMap { fetchedQuote(for: lot, on: $0) }
             let condition = CardCondition.resolve(lot.condition)
-            if condition != .nearMint && conditionListing(cardID: lot.cardID, condition: condition) == nil {
+            if condition != .nearMint {
+                guard let listing = conditionListing(cardID: lot.cardID, condition: condition) else { continue }
+                updates.append((lot.id, listing, nil, nil, nil, card?.tcgplayer?.url))
                 continue
             }
+            let raw = card.flatMap { fetchedQuote(for: lot, on: $0) }
             let priced = adjusted(raw, cardID: lot.cardID, condition: lot.condition)
             guard let market = priced?.market ?? priced?.best, market > 0 else { continue }
             updates.append((lot.id, market, priced?.low, priced?.mid, priced?.high, card?.tcgplayer?.url))

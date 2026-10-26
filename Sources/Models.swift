@@ -52,9 +52,12 @@ enum SlabGrade: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var isPSA10: Bool { self == .psa10 }
-
     var stored: String? { self == .raw ? nil : rawValue }
+
+    var slabResource: String? {
+        guard self != .raw else { return nil }
+        return rawValue.replacingOccurrences(of: " ", with: "") + "Slab"
+    }
 
     static func resolve(_ raw: String?) -> SlabGrade {
         guard let raw, let match = SlabGrade(rawValue: raw) else { return .raw }
@@ -352,6 +355,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case sold
     case shows
     case research
+    case photo
 
     var id: String { rawValue }
 
@@ -362,6 +366,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .sold: "Sold"
         case .shows: "Shows"
         case .research: "Research"
+        case .photo: "Photo ID"
         }
     }
 
@@ -372,6 +377,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .sold: "receipt"
         case .shows: "storefront"
         case .research: "magnifyingglass"
+        case .photo: "camera.viewfinder"
         }
     }
 }

@@ -3,6 +3,9 @@ import Foundation
 enum SelfCheck {
     @MainActor
     static func run(library: Library) async -> Int32 {
+        if let reason = CardFinder.separationCheck() {
+            return fail(reason)
+        }
         guard CollectrPricePicker.pick(
             [CollectrHit(name: "Eevee", number: "51", set: "Jungle", price: 4),
              CollectrHit(name: "Eevee", number: "51", set: "Base", price: 9)],
@@ -136,6 +139,26 @@ enum SelfCheck {
             _ = library.removeCopies(id: kept.id, quantity: kept.quantity)
         }
         guard library.lots.isEmpty else { return fail("Collection delete test left cards behind") }
+        guard library.addLot(
+            card: sampleCard,
+            variant: "normal",
+            quantity: 1,
+            unitCost: 4,
+            collectionID: mainID,
+            acquiredAt: .now,
+            notes: "",
+            condition: .lightlyPlayed,
+            market: 6
+        ) != nil,
+              let played = library.lots.first,
+              played.condition == CardCondition.lightlyPlayed.rawValue,
+              played.marketPrice == 6,
+              played.lowPrice == nil,
+              played.grade == nil else {
+            return fail("A played card did not keep its condition price")
+        }
+        _ = library.removeCopies(id: played.id, quantity: played.quantity)
+        guard library.lots.isEmpty else { return fail("Condition price test left a card behind") }
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: .now)
         let older = calendar.date(byAdding: .day, value: -10, to: today) ?? today
@@ -381,7 +404,7 @@ enum SelfCheck {
                 return fail("Could not add the card being traded away")
             }
             guard library.addTrade(
-                lines: [(card: sampleCard, variant: "normal", quantity: 1, unitCost: TradeCost.unitCost(market: 10, percent: 80), condition: nil)],
+                lines: [(card: sampleCard, variant: "normal", quantity: 1, unitCost: TradeCost.unitCost(market: 10, percent: 80), condition: nil, market: nil)],
                 outgoing: [(id: given.id, quantity: 1, unitPrice: TradeCost.unitCost(market: 10, percent: 80))],
                 collectionID: mainID,
                 acquiredAt: .now,
