@@ -5,7 +5,7 @@ import ImageIO
 import Vision
 
 // Step 1 of Photo ID: find the card in the photo, check the photo quality, and read what is printed.
-// Everything here runs on the Mac with Apple's Vision framework. Nothing is uploaded.
+// This step stays on the Mac. A later step can send the crop to the card identifier.
 
 struct CardReading: Hashable, Sendable {
     var name = ""

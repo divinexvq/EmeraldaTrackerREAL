@@ -19,6 +19,8 @@ struct PhotoItem: Identifiable {
     // Cards cut out of a bulk photo: the photo they came from, their place in it, and the cut-out card.
     var groupID: UUID?
     var cardNumber = 0
+    /// Where the identifier saw this card, such as “top row, 1st from left”.
+    var place = ""
     var input: CGImage?
     var forceSingle = false
     var crop: CGImage?
@@ -33,10 +35,16 @@ struct PhotoItem: Identifiable {
     var chosenVersion: [String: String] = [:]
     /// Plain-language note when a similar photo you already corrected filled in this read.
     var memoryNote: String?
+    /// Search again uses the fields on screen. A late identifier result must not replace them.
+    var ignoreIdentifier = false
+    /// Auto sent this whole photo and expects a list of cards back.
+    var sentWholePhoto = false
 
     var name: String {
         let file = url.deletingPathExtension().lastPathComponent
-        return groupID == nil ? file : "\(file) · card \(cardNumber)"
+        if groupID == nil { return file }
+        if !place.isEmpty { return "\(file) · \(place)" }
+        return "\(file) · card \(cardNumber)"
     }
     var chosenMatch: CardMatch? {
         (matches + equivalents).first { $0.id == chosenMatchID } ?? matches.first ?? equivalents.first
@@ -62,6 +70,8 @@ struct PhotoGroup: Identifiable {
     var image: CGImage
     var boxes: [CGRect]
     var summary: String
+    /// The identifier named these cards. The photo was not cut up on this Mac.
+    var fromIdentifier = false
     var name: String { url.lastPathComponent }
 }
 
@@ -77,7 +87,7 @@ enum ScanMode: String, CaseIterable, Identifiable {
     }
     var help: String {
         switch self {
-        case .auto: "Counts the cards in each photo. Photos with two or more cards are split up."
+        case .auto: "Sends each photo to the card identifier and lists the cards it sends back."
         case .single: "Every photo is one card."
         case .bulk: "Every photo has several cards, such as a binder page or cards laid out on a table."
         }
@@ -353,7 +363,8 @@ final class PhotoIDStore {
         items[index].chosenMatchID = nil
         items[index].chosenVersion = [:]
         items[index].memoryNote = nil
-        Task { await match(id) }
+        items[index].ignoreIdentifier = true
+        Task { await match(id, useIdentifier: false) }
     }
 
     func update(_ id: UUID, _ change: (inout PhotoItem) -> Void) {
@@ -368,6 +379,10 @@ final class PhotoIDStore {
         Task {
             while generation == scanGeneration, !queue.isEmpty {
                 let id = queue.removeFirst()
+                if mode == .auto {
+                    await identifyPhoto(id)
+                    continue
+                }
                 if await splitIfBulk(id) { continue }
                 guard generation == scanGeneration else { break }
                 await read(id)
@@ -375,6 +390,160 @@ final class PhotoIDStore {
                 await match(id)
             }
             if generation == scanGeneration { running = false }
+        }
+    }
+
+    /// Auto sends the whole photo. No counting, no cutting, no read on this Mac.
+    private func identifyPhoto(_ id: UUID) async {
+        guard let item = items.first(where: { $0.id == id }) else { return }
+        let generation = scanGeneration
+        let url = item.url
+        update(id) { $0.status = .working("Identifying…") }
+        let image = await Task.detached(priority: .userInitiated) { PhotoReader.loadImage(url) }.value
+        guard generation == scanGeneration, items.contains(where: { $0.id == id }) else { return }
+        guard let image else {
+            update(id) { $0.status = .failed("This file couldn’t be opened as a photo.") }
+            return
+        }
+        update(id) { item in
+            item.input = image
+            item.sentWholePhoto = true
+        }
+        if await adoptHeldResult(id) { return }
+        guard CardIdentifier.isConfigured() else {
+            update(id) { $0.status = .failed("The card identifier is not set up on this Mac.") }
+            return
+        }
+        guard await CardIdentifier.shared.submit(itemID: id, generation: generation, image: image, language: "", expectsList: true) else {
+            let detail = CardIdentifier.shared.failure.isEmpty ? "The card identifier could not be reached." : "The card identifier could not be reached (\(CardIdentifier.shared.failure))."
+            update(id) { $0.status = .failed(detail) }
+            return
+        }
+    }
+
+    /// One photo came back as several cards. Each card is searched on TCGPlayer.
+    func finishIdentifierList(_ id: UUID, generation: Int, cards: [CardIdentifier.ParsedCard], partial: Bool, error: String) async {
+        guard generation == scanGeneration, let source = items.first(where: { $0.id == id }), !source.ignoreIdentifier else { return }
+        guard !cards.isEmpty else {
+            let reason = error.isEmpty ? "The identifier could not read this photo." : error
+            update(id) { $0.status = .failed(reason) }
+            return
+        }
+        if cards.count == 1, let card = cards.first {
+            await finishIdentifier(id, generation: generation, card: card, partial: partial || !error.isEmpty, usePhoto: false)
+            return
+        }
+        guard let image = source.input ?? PhotoReader.loadImage(source.url) else {
+            update(id) { $0.status = .failed("This file couldn’t be opened as a photo.") }
+            return
+        }
+        var summary = "Found \(cards.count) cards."
+        if partial { summary += " Part of the photo could not be identified." }
+        if !error.isEmpty { summary += " \(error)" }
+        let group = PhotoGroup(url: source.url, photo: source.photo ?? NSImage(cgImage: image, size: .zero), image: image, boxes: [], summary: summary, fromIdentifier: true)
+        let position = items.firstIndex { $0.id == id } ?? items.count
+        items.removeAll { $0.id == id }
+        groups.append(group)
+        let children = cards.enumerated().map { index, card in
+            PhotoItem(url: source.url, photo: group.photo, groupID: group.id, cardNumber: index + 1, place: card.position, input: nil)
+        }
+        items.insert(contentsOf: children, at: min(position, items.count))
+        if selectedID == id { select(group: group.id) }
+        for (child, card) in zip(children, cards) {
+            guard generation == scanGeneration, items.contains(where: { $0.id == child.id }) else { return }
+            await searchIdentified(child.id, card: card, partial: false)
+        }
+    }
+
+    /// A result that arrived before the photo was on screen, kept for a short while.
+    private var heldResult: (cards: [CardIdentifier.ParsedCard], partial: Bool, error: String, at: Date)?
+
+    /// The identifier already sent an answer for the photo that is waiting.
+    func finishUnmatched(cards: [CardIdentifier.ParsedCard], partial: Bool, error: String) async {
+        let waiting = items.filter { isIdentifying($0) && !$0.ignoreIdentifier }
+        if let item = waiting.last {
+            heldResult = nil
+            if cards.isEmpty {
+                let reason = error.isEmpty ? "The identifier could not read this photo." : error
+                update(item.id) { $0.status = .failed(reason) }
+            } else {
+                await finishIdentifierList(item.id, generation: scanGeneration, cards: cards, partial: partial, error: error)
+            }
+            return
+        }
+        guard !cards.isEmpty else { return }
+        heldResult = (cards, partial, error, Date())
+    }
+
+    /// Uses a saved answer when this is the only photo and Auto is about to send it.
+    private func adoptHeldResult(_ id: UUID) async -> Bool {
+        guard mode == .auto, items.count == 1, let held = heldResult, Date().timeIntervalSince(held.at) < 20 * 60, !held.cards.isEmpty else { return false }
+        heldResult = nil
+        await finishIdentifierList(id, generation: scanGeneration, cards: held.cards, partial: held.partial, error: held.error)
+        return true
+    }
+
+    /// The return address changed. Photos still waiting are sent again.
+    func resendIdentifying() async {
+        let generation = scanGeneration
+        let waiting = items.filter { isIdentifying($0) && !$0.ignoreIdentifier }
+        for item in waiting {
+            guard generation == scanGeneration, items.contains(where: { $0.id == item.id }) else { return }
+            let image = item.input ?? item.crop ?? PhotoReader.loadImage(item.url)
+            guard let image else { continue }
+            update(item.id) {
+                $0.input = image
+                $0.status = .working("Identifying…")
+                $0.message = "The return address changed. Sending the photo again."
+            }
+            let language = item.sentWholePhoto ? "" : item.reading.language
+            guard await CardIdentifier.shared.submit(itemID: item.id, generation: generation, image: image, language: language, expectsList: item.sentWholePhoto) else {
+                let detail = CardIdentifier.shared.failure.isEmpty ? "The card identifier could not be reached." : "The card identifier could not be reached (\(CardIdentifier.shared.failure))."
+                update(item.id) { $0.status = .failed(detail) }
+                continue
+            }
+        }
+    }
+
+    private func isIdentifying(_ item: PhotoItem) -> Bool {
+        if case .working(let text) = item.status { return text == "Identifying…" }
+        return false
+    }
+
+    /// The identifier names the card. TCGPlayer search then uses that name and number.
+    /// If the identifier cannot be reached, the photo is matched on this Mac as before.
+    func finishIdentifier(_ id: UUID, generation: Int, card: CardIdentifier.ParsedCard, partial: Bool, usePhoto: Bool = true) async {
+        guard generation == scanGeneration, let item = items.first(where: { $0.id == id }), !item.ignoreIdentifier else { return }
+        if !card.position.isEmpty { update(id) { $0.place = card.position } }
+        await searchIdentified(id, card: card, partial: partial, photo: usePhoto ? (item.crop ?? item.input) : nil, art: usePhoto ? item.art : nil)
+    }
+
+    private func searchIdentified(_ id: UUID, card: CardIdentifier.ParsedCard, partial: Bool, photo: CGImage? = nil, art: ArtPrint? = nil) async {
+        let reading = card.asReading()
+        update(id) {
+            $0.reading = reading
+            $0.status = .working("Checking TCGPlayer…")
+        }
+        let outcome = await matcher.match(reading: reading, art: art, photo: photo) { text in
+            await PhotoIDStore.shared.update(id) { $0.status = .working(text) }
+        }
+        apply(outcome, to: id, note: card.reviewNote(partial: partial), needsReview: card.needsReview)
+    }
+
+    func identifierMissed(_ id: UUID, generation: Int, reason: String, scanLocally: Bool = true) async {
+        guard generation == scanGeneration, let item = items.first(where: { $0.id == id }), !item.ignoreIdentifier else { return }
+        if !scanLocally {
+            update(id) { $0.status = .failed(reason) }
+            return
+        }
+        await match(id, useIdentifier: false)
+        update(id) { item in
+            let prefix = reason
+            if let message = item.message, !message.isEmpty {
+                item.message = "\(prefix) \(message)"
+            } else {
+                item.message = prefix
+            }
         }
     }
 
@@ -417,12 +586,22 @@ final class PhotoIDStore {
         }
     }
 
-    private func match(_ id: UUID) async {
+    private func match(_ id: UUID, useIdentifier: Bool = true) async {
         guard let item = items.first(where: { $0.id == id }) else { return }
         if case .failed = item.status { return }
         guard item.crop != nil || !item.reading.number.isEmpty || !item.reading.name.isEmpty else {
             update(id) { $0.status = .done; $0.message = item.issues.first(where: { $0.kind == .noCard })?.message ?? "No card was found in this photo." }
             return
+        }
+        if useIdentifier, !item.ignoreIdentifier, CardIdentifier.isConfigured(), let image = item.crop ?? item.input {
+            update(id) { $0.status = .working("Identifying…") }
+            let language = item.reading.language
+            let generation = scanGeneration
+            if await CardIdentifier.shared.submit(itemID: id, generation: generation, image: image, language: language) {
+                return
+            }
+            let detail = CardIdentifier.shared.failure.isEmpty ? "" : " (\(CardIdentifier.shared.failure))"
+            update(id) { $0.message = "The card identifier could not be reached\(detail). Matching from the photo on this Mac." }
         }
         update(id) { $0.status = .working("Finding the card…") }
         let reading = item.reading
@@ -434,6 +613,10 @@ final class PhotoIDStore {
                 await PhotoIDStore.shared.update(id) { $0.status = .working(text) }
             }
         }.value
+        apply(outcome, to: id, note: nil, needsReview: false)
+    }
+
+    private func apply(_ outcome: MatchOutcome, to id: UUID, note: String?, needsReview: Bool) {
         update(id) { item in
             item.matches = outcome.matches
             item.equivalents = outcome.equivalents
@@ -449,7 +632,13 @@ final class PhotoIDStore {
                 item.issues.removeAll { $0.kind == .noCard }
                 item.message = "The printed text couldn’t be read, so these matches are based on the artwork alone. Check the number on your card."
             }
-            item.chosenMatchID = (outcome.matches.first ?? outcome.equivalents.first)?.id
+            if let note {
+                item.message = item.message.map { "\(note) \($0)" } ?? note
+            }
+            if needsReview, !item.matches.isEmpty {
+                item.matches[0].badge = "Review"
+            }
+            item.chosenMatchID = (item.matches.first ?? item.equivalents.first)?.id
             item.status = .done
         }
     }
@@ -597,7 +786,8 @@ struct PhotoIDView: View {
     var body: some View {
         HStack(spacing: 0) {
             photoList
-                .frame(width: 290)
+                .frame(width: session.bundleOpen ? 220 : 290)
+                .clipped()
             Rectangle().fill(Theme.line).frame(width: 1)
             Group {
                 if let group = store.selectedGroup {
@@ -611,7 +801,14 @@ struct PhotoIDView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if session.bundleOpen {
+                Rectangle().fill(Theme.line).frame(width: 1)
+                BundleColumn()
+                    .frame(width: 300)
+                    .clipped()
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.bg)
         .dropDestination(for: URL.self) { urls, _ in
             store.add(urls)
@@ -638,8 +835,10 @@ struct PhotoIDView: View {
             Text("Photo ID").font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.text)
             Text(store.mode.help)
                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
-            Text("Uses photos you have confirmed. Remember this photo when you confirm a card, fix what was read, or pick the right card. The next similar photo, including Japanese art and a card in a sleeve, matches better.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Uses photos you have confirmed. The photo is sent to the card identifier. The name and number that come back are searched on TCGPlayer. Remember this photo when you confirm a card, fix what was read, or pick the right card.")
                 .font(.system(size: 11)).foregroundStyle(Theme.faint)
+                .fixedSize(horizontal: false, vertical: true)
             if store.rememberedCount > 0 {
                 Text("\(store.rememberedCount) photo\(store.rememberedCount == 1 ? "" : "s") remembered.")
                     .font(.system(size: 11)).foregroundStyle(Theme.muted)
@@ -694,7 +893,7 @@ struct PhotoIDView: View {
             }
         }
         .padding(16)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.sidebar.opacity(0.6))
     }
 
@@ -858,27 +1057,31 @@ private struct BulkPhotoView: View {
                 Text("\(ready.count) of \(cards.count) identified")
                     .font(.system(size: 12)).foregroundStyle(Theme.faint)
                 HStack {
-                    Button("Find cards again") { store.rescan(group.id) }
-                        .buttonStyle(QuietButtonStyle())
-                        .disabled(store.isBusy)
-                    Button("Treat as one card") { store.treatAsOne(group.id) }
-                        .buttonStyle(QuietButtonStyle())
-                        .disabled(store.isBusy)
+                    if !group.fromIdentifier {
+                        Button("Find cards again") { store.rescan(group.id) }
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(store.isBusy)
+                        Button("Treat as one card") { store.treatAsOne(group.id) }
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(store.isBusy)
+                    }
                     Spacer()
                     Button("Add identified to bundle") { addBundle() }
                         .buttonStyle(GoldButtonStyle(enabled: !ready.isEmpty))
                         .disabled(ready.isEmpty)
                 }
-                HStack {
-                    Stepper("Rows \(rows)", value: $rows, in: 1...9)
-                    Stepper("Columns \(columns)", value: $columns, in: 1...9)
-                    Button("Split as \(rows)×\(columns) grid") { store.rescan(group.id, rows: rows, columns: columns) }
-                        .buttonStyle(QuietButtonStyle())
-                        .disabled(store.isBusy)
+                if !group.fromIdentifier {
+                    HStack {
+                        Stepper("Rows \(rows)", value: $rows, in: 1...9)
+                        Stepper("Columns \(columns)", value: $columns, in: 1...9)
+                        Button("Split as \(rows)×\(columns) grid") { store.rescan(group.id, rows: rows, columns: columns) }
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(store.isBusy)
+                    }
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    Text("If the count is wrong, type the rows and columns of the layout (for a binder page, try 3×3) and split as a grid. Empty pockets are skipped.")
+                        .font(.system(size: 11)).foregroundStyle(Theme.faint)
                 }
-                .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                Text("If the count is wrong, type the rows and columns of the layout (for a binder page, try 3×3) and split as a grid. Empty pockets are skipped.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.faint)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 10)], spacing: 10) {
                     ForEach(cards) { item in
                         Button { store.select(item: item.id) } label: {
@@ -892,7 +1095,7 @@ private struct BulkPhotoView: View {
                                 }
                                 .frame(maxWidth: .infinity)
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                                Text("Card \(item.cardNumber)")
+                                Text(item.place.isEmpty ? "Card \(item.cardNumber)" : item.place)
                                     .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
                                 Text(item.chosenMatch?.card.name ?? statusText(item))
                                     .font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(2)
@@ -1201,7 +1404,7 @@ private struct PhotoResultView: View {
     private func field(_ label: String, _ text: Binding<String>, hint: String = "unclear") -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.faint)
-            TextField(hint, text: text).textFieldStyle(.roundedBorder).frame(minWidth: 140)
+            TextField(hint, text: text).textFieldStyle(.roundedBorder)
         }
     }
 
@@ -1246,23 +1449,14 @@ private struct MatchCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 14) {
-                pictures
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("#\(rank)").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.faint)
-                        Text(match.card.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
-                        Spacer()
-                        scoreBadge
-                    }
-                    Text([match.card.set.name, match.card.numberLabel, match.card.rarity ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                    Text(match.reason).font(.system(size: 12)).foregroundStyle(Theme.text)
-                    if let url = URL(string: match.url) {
-                        Link(match.onTCGPlayer ? "Open on TCGPlayer" : "Search TCGPlayer", destination: url)
-                            .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.gold)
-                    }
-                    versions
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 14) {
+                    pictures
+                    matchDetails
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    pictures
+                    matchDetails
                 }
             }
             if !match.unverified.isEmpty {
@@ -1280,25 +1474,52 @@ private struct MatchCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(.system(size: 11)).foregroundStyle(Theme.faint)
-            HStack {
-                Button(chosen ? "This is my card ✓" : "This is my card") {
-                    store.update(item.id) { $0.chosenMatchID = match.id }
-                    var picked = item
-                    picked.chosenMatchID = match.id
-                    store.rememberConfirmed(picked, match: match, pickedFromSearch: false)
-                    session.showBanner("Remembered this photo.")
-                }
-                .buttonStyle(QuietButtonStyle())
-                if match.onTCGPlayer {
-                    Button("Add to bundle") { addToBundle() }
-                        .buttonStyle(QuietButtonStyle())
-                    Button("Add to collection…") { addToCollection() }
-                        .buttonStyle(GoldButtonStyle())
-                }
+            ViewThatFits(in: .horizontal) {
+                matchActions
+                VStack(alignment: .leading, spacing: 8) { matchActions }
             }
         }
         .cardSurface()
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(chosen ? Theme.gold.opacity(0.7) : .clear, lineWidth: 1.5))
+    }
+
+    private var matchActions: some View {
+        HStack {
+            Button(chosen ? "This is my card ✓" : "This is my card") {
+                store.update(item.id) { $0.chosenMatchID = match.id }
+                var picked = item
+                picked.chosenMatchID = match.id
+                store.rememberConfirmed(picked, match: match, pickedFromSearch: false)
+                session.showBanner("Remembered this photo.")
+            }
+            .buttonStyle(QuietButtonStyle())
+            if match.onTCGPlayer {
+                Button("Add to bundle") { addToBundle() }
+                    .buttonStyle(QuietButtonStyle())
+                Button("Add to collection…") { addToCollection() }
+                    .buttonStyle(GoldButtonStyle())
+            }
+        }
+    }
+
+    private var matchDetails: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("#\(rank)").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.faint)
+                Text(match.card.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
+                Spacer(minLength: 8)
+                scoreBadge
+            }
+            Text([match.card.set.name, match.card.numberLabel, match.card.rarity ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Text(match.reason).font(.system(size: 12)).foregroundStyle(Theme.text)
+            if let url = URL(string: match.url) {
+                Link(match.onTCGPlayer ? "Open on TCGPlayer" : "Search TCGPlayer", destination: url)
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.gold)
+            }
+            versions
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
     private var pictures: some View {
@@ -1360,22 +1581,20 @@ private struct MatchCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: picked ? "largecircle.fill.circle" : "circle")
                     .foregroundStyle(picked ? Theme.gold : Theme.faint)
-                Text(version.printing).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-                    .frame(width: 150, alignment: .leading)
-                if let market = version.market {
-                    VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(version.printing).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                    if let market = version.market {
                         Text("Market \(Money.usd(market))").figure(12, weight: .semibold).foregroundStyle(Theme.text)
                         if let updated = version.marketUpdated {
                             Text("updated \(updated.formatted(date: .abbreviated, time: .omitted))").font(.system(size: 10)).foregroundStyle(Theme.faint)
                         }
+                    } else {
+                        Text("No recent TCGPlayer sales for this version").font(.system(size: 11)).foregroundStyle(Theme.faint)
                     }
-                } else {
-                    Text("No recent TCGPlayer sales for this version").font(.system(size: 11)).foregroundStyle(Theme.faint)
+                    Text("Low \(version.low.map(Money.usd) ?? "—") · Mid \(version.mid.map(Money.usd) ?? "—") · \(version.listings) listed")
+                        .figure(10).foregroundStyle(Theme.muted)
                 }
-                Spacer(minLength: 8)
-                Text("Low \(version.low.map(Money.usd) ?? "—")").figure(11).foregroundStyle(Theme.muted)
-                Text("Mid \(version.mid.map(Money.usd) ?? "—")").figure(11).foregroundStyle(Theme.muted)
-                Text("\(version.listings) listed").figure(10).foregroundStyle(Theme.faint)
+                Spacer(minLength: 0)
             }
             .padding(.vertical, 4).padding(.horizontal, 8)
             .background(picked ? Theme.surface2 : .clear)

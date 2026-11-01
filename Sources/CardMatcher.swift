@@ -445,6 +445,9 @@ struct CardMatcher: Sendable {
         if !name.isEmpty { parts.append(name) }
         if !reading.number.isEmpty { parts.append(reading.number) }
         if !reading.setCode.isEmpty { parts.append(reading.setCode) }
+        if !reading.setName.isEmpty, reading.setName.caseInsensitiveCompare(reading.setCode) != .orderedSame {
+            parts.append(reading.setName)
+        }
         let rarity = catalogRarity(reading.rarity)
         if !rarity.isEmpty { parts.append(rarity) }
         return parts.joined(separator: " ")
@@ -1003,6 +1006,15 @@ struct CardMatcher: Sendable {
         if printings.count == 1 { return printings.first }
         if reading.hasFirstEdition, let first = printings.first(where: { $0.localizedCaseInsensitiveContains("1st Edition") }) {
             return first
+        }
+        let finish = reading.finish
+        if finish.localizedCaseInsensitiveContains("reverse"),
+           let reverse = printings.first(where: { $0.localizedCaseInsensitiveContains("reverse") }) {
+            return reverse
+        }
+        if finish.localizedCaseInsensitiveContains("holo"),
+           let holo = printings.first(where: { $0.localizedCaseInsensitiveContains("holo") && !$0.localizedCaseInsensitiveContains("reverse") }) {
+            return holo
         }
         return nil
     }

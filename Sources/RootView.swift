@@ -15,14 +15,15 @@ struct RootView: View {
                         .frame(width: 440)
                     Rectangle().fill(Theme.line).frame(width: 1)
                 }
-                ZStack(alignment: .top) {
+                ZStack(alignment: .topLeading) {
                     section
                     if let banner = session.banner {
                         BannerBar(banner: banner)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if session.bundleOpen && (session.section == .research || session.section == .photo) && !session.tradeOpen {
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+                if session.bundleOpen && session.section == .research && !session.tradeOpen {
                     Rectangle().fill(Theme.line).frame(width: 1)
                     BundleColumn()
                         .frame(width: 440)
@@ -37,7 +38,7 @@ struct RootView: View {
                     .frame(width: 680)
                     .frame(maxHeight: .infinity)
                     .background(
-                        LinearGradient(
+                LinearGradient(
                             colors: [Theme.sidebar, Theme.sidebar.opacity(0.8)],
                             startPoint: .leading,
                             endPoint: .trailing
@@ -80,6 +81,10 @@ struct RootView: View {
         .task {
             guard !CommandLine.arguments.contains("--self-check") else { return }
             await CurrencyStore.shared.refresh()
+        }
+        .task {
+            guard !CommandLine.arguments.contains(where: { $0.hasPrefix("--") }) else { return }
+            await CardIdentifier.shared.maintain()
         }
         .onAppear {
             library.quoteFor = { lot in

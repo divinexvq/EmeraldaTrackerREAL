@@ -137,9 +137,10 @@ struct SidebarView: View {
             }
         }
         .padding(12)
-        .frame(width: 256)
+        .frame(width: 256, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.sidebar)
+        .clipped()
     }
 }
 

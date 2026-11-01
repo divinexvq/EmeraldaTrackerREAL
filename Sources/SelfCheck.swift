@@ -6,6 +6,9 @@ enum SelfCheck {
         if let reason = CardFinder.separationCheck() {
             return fail(reason)
         }
+        if let reason = CardIdentifier.logicCheck() {
+            return fail(reason)
+        }
         guard CollectrPricePicker.pick(
             [CollectrHit(name: "Eevee", number: "51", set: "Jungle", price: 4),
              CollectrHit(name: "Eevee", number: "51", set: "Base", price: 9)],

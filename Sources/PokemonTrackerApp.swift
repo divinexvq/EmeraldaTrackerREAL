@@ -54,6 +54,11 @@ struct PokemonTrackerApp: App {
                 exit(await PhotoIDCommand.run(paths: paths))
             }
         }
+        if CommandLine.arguments.contains("--card-identifier-check") {
+            Task { @MainActor in
+                exit(await CardIdentifier.check())
+            }
+        }
         if CommandLine.arguments.contains("--phone-photo-check") {
             Task { @MainActor in
                 exit(await PhonePhotoServer.check())
