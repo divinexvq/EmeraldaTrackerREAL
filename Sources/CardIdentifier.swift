@@ -772,11 +772,7 @@ final class CardIdentifier: @unchecked Sendable {
     }
 
     private static func supportDirectory() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let directory = base.appendingPathComponent("PokemonTracker", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
+        return TrackerStore.localDirectory()
     }
 
     /// The quick tunnel prints its address before DNS knows it. Asking too early makes the Mac remember “no such host”.

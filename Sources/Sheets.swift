@@ -459,7 +459,7 @@ struct SettingsView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: libraryPath)])
             }
             .buttonStyle(QuietButtonStyle())
-            Text("Research loads TCGPlayer market prices for that search only. They are not written into the library. What you paid, quantities, and sales are saved on this Mac.")
+            Text("Research loads TCGPlayer market prices for that search only. They are not written into the library. What you paid, quantities, and sales are saved in iCloud Drive → PokemonTracker when iCloud Drive is on, so a phone on the same Apple ID can open that folder in Files. The identifier key stays on this Mac.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)

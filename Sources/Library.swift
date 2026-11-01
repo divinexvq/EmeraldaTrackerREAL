@@ -779,16 +779,6 @@ final class Library {
     }
 
     private static func makeURL() -> URL {
-        let fileManager = FileManager.default
-        if let override = ProcessInfo.processInfo.environment["POKEMON_TRACKER_LIBRARY"], !override.isEmpty {
-            let url = URL(fileURLWithPath: override)
-            try? fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            return url
-        }
-        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? fileManager.temporaryDirectory
-        let directory = base.appendingPathComponent("PokemonTracker", isDirectory: true)
-        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory.appendingPathComponent("library.json")
+        TrackerStore.libraryURL()
     }
 }

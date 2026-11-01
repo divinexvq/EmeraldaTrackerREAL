@@ -1,9 +1,9 @@
 import Accelerate
 import Foundation
 
-// Photos you confirm, and text you correct, stay on this Mac next to the app.
+// Photos you confirm, and text you correct, stay next to the library (iCloud Drive when it is on).
 // The CLIP weights are not changed. Each saved photo is the crop's embedding, compared with later photos.
-// Files live in Application Support (photo-examples.json + photo-examples.f16), not in library.json.
+// Files are photo-examples.json + photo-examples.f16, not library.json.
 // A self-check library path keeps its own copies beside that file, so the real collection is never touched.
 
 final class CardMemory: @unchecked Sendable {
@@ -277,16 +277,7 @@ final class CardMemory: @unchecked Sendable {
     }
 
     static func directory() -> URL {
-        let fileManager = FileManager.default
-        if let override = ProcessInfo.processInfo.environment["POKEMON_TRACKER_LIBRARY"], !override.isEmpty {
-            let directory = URL(fileURLWithPath: override).deletingLastPathComponent()
-            try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-            return directory
-        }
-        let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fileManager.temporaryDirectory
-        let directory = base.appendingPathComponent("PokemonTracker", isDirectory: true)
-        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
+        TrackerStore.dataDirectory()
     }
 
     private func loadUnlocked() {
