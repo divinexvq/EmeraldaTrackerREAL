@@ -55,7 +55,14 @@ struct StaggeredAppear: ViewModifier {
     var index: Int
     var step: Double = 0.025
     var cap: Int = 18
-    @State private var shown = false
+    @State private var shown: Bool
+
+    init(index: Int, step: Double = 0.025, cap: Int = 18) {
+        self.index = index
+        self.step = step
+        self.cap = cap
+        _shown = State(initialValue: index > cap)
+    }
 
     func body(content: Content) -> some View {
         content
@@ -64,7 +71,12 @@ struct StaggeredAppear: ViewModifier {
             .scaleEffect(shown ? 1 : 0.985, anchor: .top)
             .onAppear {
                 guard !shown else { return }
-                let delay = Double(min(index, cap)) * step
+                // Only the first screenful animates in; rows that scroll in later just appear.
+                guard index <= cap else {
+                    shown = true
+                    return
+                }
+                let delay = Double(index) * step
                 withAnimation(Motion.smooth.delay(delay)) { shown = true }
             }
     }
@@ -181,31 +193,22 @@ struct HoloCard<Content: View>: View {
             content()
                 .frame(width: size.width, height: size.height)
                 .overlay {
-                    ZStack {
-                        LinearGradient(
-                            colors: [
-                                .clear,
-                                Color(red: 0.6, green: 1.0, blue: 0.9).opacity(0.22),
-                                Color(red: 1.0, green: 0.7, blue: 0.95).opacity(0.18),
-                                Color(red: 0.7, green: 0.8, blue: 1.0).opacity(0.2),
-                                .clear
-                            ],
-                            startPoint: UnitPoint(x: point.x - 0.6, y: point.y - 0.6),
-                            endPoint: UnitPoint(x: point.x + 0.6, y: point.y + 0.6)
-                        )
-                        .blendMode(.colorDodge)
-                        RadialGradient(
-                            colors: [Color.white.opacity(0.28), .clear],
-                            center: UnitPoint(x: point.x, y: point.y),
-                            startRadius: 2,
-                            endRadius: max(size.width, size.height) * 0.6
-                        )
-                        .blendMode(.overlay)
-                    }
+                    LinearGradient(
+                        colors: [
+                            .clear,
+                            Color(red: 0.6, green: 1.0, blue: 0.9).opacity(0.16),
+                            Color.white.opacity(0.22),
+                            Color(red: 1.0, green: 0.75, blue: 0.95).opacity(0.14),
+                            .clear
+                        ],
+                        startPoint: UnitPoint(x: point.x - 0.6, y: point.y - 0.6),
+                        endPoint: UnitPoint(x: point.x + 0.6, y: point.y + 0.6)
+                    )
                     .opacity(hovering ? 1 : 0)
                     .allowsHitTesting(false)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: size.width * 0.045, style: .continuous))
+                .drawingGroup()
                 .rotation3DEffect(
                     .degrees(hovering ? (0.5 - point.y) * maxTilt * 2 : 0),
                     axis: (x: 1, y: 0, z: 0),
@@ -217,24 +220,22 @@ struct HoloCard<Content: View>: View {
                     perspective: 0.6
                 )
                 .scaleEffect(hovering ? 1.03 : 1)
-                .shadow(color: .black.opacity(hovering ? 0.55 : 0.35), radius: hovering ? 26 : 14, x: (0.5 - point.x) * 18, y: hovering ? 18 : 8)
-                .shadow(color: Theme.gold.opacity(hovering ? 0.18 : 0), radius: 30)
+                .shadow(color: .black.opacity(hovering ? 0.5 : 0.35), radius: hovering ? 18 : 12, y: hovering ? 14 : 8)
+                .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.8), value: point)
+                .animation(Motion.bouncy, value: hovering)
                 .onContinuousHover { phase in
                     switch phase {
                     case .active(let location):
+                        // Snap to a fine grid so tiny pointer jitters don't redraw the card.
                         let next = CGPoint(
-                            x: min(1, max(0, location.x / max(size.width, 1))),
-                            y: min(1, max(0, location.y / max(size.height, 1)))
+                            x: (min(1, max(0, location.x / max(size.width, 1))) * 40).rounded() / 40,
+                            y: (min(1, max(0, location.y / max(size.height, 1))) * 40).rounded() / 40
                         )
-                        withAnimation(.interactiveSpring(response: 0.25, dampingFraction: 0.8)) {
-                            point = next
-                            hovering = true
-                        }
+                        if next != point { point = next }
+                        if !hovering { hovering = true }
                     case .ended:
-                        withAnimation(Motion.bouncy) {
-                            point = CGPoint(x: 0.5, y: 0.5)
-                            hovering = false
-                        }
+                        point = CGPoint(x: 0.5, y: 0.5)
+                        hovering = false
                     }
                 }
         }
@@ -243,6 +244,7 @@ struct HoloCard<Content: View>: View {
 
 // MARK: Sparkline
 
+/// A tiny price line drawn as one path. Much cheaper than a chart, so a long list stays smooth.
 struct Sparkline: View {
     var values: [Double]
     var color: Color? = nil
@@ -251,24 +253,34 @@ struct Sparkline: View {
         let first = values.first ?? 0
         let last = values.last ?? 0
         let tint = color ?? Theme.tone(last - first)
-        if values.count < 2 {
-            Rectangle().fill(Theme.line).frame(height: 1)
-        } else {
-            Chart {
-                ForEach(Array(values.enumerated()), id: \.offset) { item in
-                    AreaMark(x: .value("i", item.offset), y: .value("v", item.element))
-                        .interpolationMethod(.monotone)
-                        .foregroundStyle(LinearGradient(colors: [tint.opacity(0.28), tint.opacity(0)], startPoint: .top, endPoint: .bottom))
-                    LineMark(x: .value("i", item.offset), y: .value("v", item.element))
-                        .interpolationMethod(.monotone)
-                        .foregroundStyle(tint)
-                        .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                }
+        Canvas { context, size in
+            guard values.count >= 2, let low = values.min(), let high = values.max() else {
+                var flat = Path()
+                flat.move(to: CGPoint(x: 0, y: size.height / 2))
+                flat.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+                context.stroke(flat, with: .color(Theme.line), lineWidth: 1)
+                return
             }
-            .chartXAxis(.hidden)
-            .chartYAxis(.hidden)
-            .chartLegend(.hidden)
-            .chartYScale(domain: .automatic(includesZero: false))
+            let span = max(high - low, 0.0001)
+            let step = size.width / CGFloat(values.count - 1)
+            var line = Path()
+            for (index, value) in values.enumerated() {
+                let point = CGPoint(
+                    x: CGFloat(index) * step,
+                    y: 2 + (size.height - 4) * CGFloat(1 - (value - low) / span)
+                )
+                if index == 0 { line.move(to: point) } else { line.addLine(to: point) }
+            }
+            var area = line
+            area.addLine(to: CGPoint(x: size.width, y: size.height))
+            area.addLine(to: CGPoint(x: 0, y: size.height))
+            area.closeSubpath()
+            context.fill(area, with: .linearGradient(
+                Gradient(colors: [tint.opacity(0.25), tint.opacity(0)]),
+                startPoint: .zero,
+                endPoint: CGPoint(x: 0, y: size.height)
+            ))
+            context.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
         }
     }
 }

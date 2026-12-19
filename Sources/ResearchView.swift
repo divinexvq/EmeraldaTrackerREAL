@@ -727,7 +727,7 @@ struct ResultTile: View {
         .animation(Motion.snappy, value: hovering)
         .animation(Motion.snappy, value: selected)
         .onHover { hovering = $0 }
-        .appear(index % 24, step: 0.018)
+        .appear(index < 24 ? index : 99, step: 0.018)
         .contextMenu {
             Button("Add to collection") { session.beginAdd(card) }
             Button("Add to bundle") { session.addToBundle(card) }
@@ -902,7 +902,7 @@ struct ResultRow: View {
                 }
             }
         }
-        .appear(index % 24, step: 0.012)
+        .appear(index < 24 ? index : 99, step: 0.012)
     }
 }
 

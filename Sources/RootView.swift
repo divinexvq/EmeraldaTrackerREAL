@@ -53,10 +53,9 @@ struct RootView: View {
                 InspectorView(floating: true)
                     .frame(width: inspectorWidth)
                     .frame(maxHeight: .infinity)
-                    .background(.ultraThinMaterial)
                     .background(
                         LinearGradient(
-                            colors: [Theme.sidebar.opacity(0.96), Theme.sidebar.opacity(0.88)],
+                            colors: [Theme.sidebar, Theme.sidebar],
                             startPoint: .leading,
                             endPoint: .trailing
                         )

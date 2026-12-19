@@ -183,7 +183,7 @@ struct InventoryView: View {
                 )) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, lot in
                         inventoryRow(lot)
-                            .appear(index, step: 0.015)
+                            .appear(index < 14 ? index : 99, step: 0.015)
                             .tag(lot.id)
                             .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
                             .listRowSeparator(.hidden)

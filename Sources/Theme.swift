@@ -96,7 +96,6 @@ struct CardSurface: ViewModifier {
                         lineWidth: 1
                     )
             )
-            .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
     }
 }
 

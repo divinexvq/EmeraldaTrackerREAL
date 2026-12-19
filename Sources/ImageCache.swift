@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 /// Card images are loaded once, kept in memory, and backed by a disk cache, so scrolling
@@ -38,10 +39,24 @@ final class ImageCache: @unchecked Sendable {
             guard let result = try? await session.data(for: request) else { return nil }
             let (data, response) = result
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { return nil }
-            guard let image = NSImage(data: data) else { return nil }
-            memory.setObject(image, forKey: url as NSURL, cost: data.count)
+            guard let image = ImageCache.decode(data, maxPixel: 900) else { return nil }
+            memory.setObject(image, forKey: url as NSURL, cost: Int(image.size.width * image.size.height * 4))
             return image
         }
+    }
+
+    /// Decodes the JPEG into a ready-to-draw bitmap here, off the main thread, so scrolling
+    /// never stalls on image decoding.
+    static func decode(_ data: Data, maxPixel: Int) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
     }
 
     /// Starts loading images that are about to scroll into view.

@@ -572,7 +572,6 @@ struct PortfolioChart: View {
                             let nearest = points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
                             if nearest?.date != hover?.date {
                                 hover = nearest
-                                SoundFX.shared.play(.tap)
                             }
                         case .ended:
                             hover = nil

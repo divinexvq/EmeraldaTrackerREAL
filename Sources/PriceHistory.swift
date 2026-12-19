@@ -141,55 +141,74 @@ final class PriceHistoryStore {
 
     @discardableResult
     func load(_ id: String, _ range: HistoryRange, force: Bool = false) async -> CardHistory? {
+        await load(id, range, force: force, publish: true)
+    }
+
+    /// `publish: false` fetches without touching observed state, so a batch can publish once.
+    private func load(_ id: String, _ range: HistoryRange, force: Bool, publish: Bool) async -> CardHistory? {
         guard Int(id) != nil else { return nil }
         let key = Self.key(id, range)
         if !force, let hit = histories[key], Date().timeIntervalSince(hit.fetchedAt) < range.freshFor {
             return hit
         }
         if let task = inFlight[key] { return await task.value }
-        let task = Task<CardHistory?, Never> { [weak self] in
+        let task = Task<CardHistory?, Never> {
             let disk = await HistoryDisk.read(id: id, range: range)
             if !force, let disk, Date().timeIntervalSince(disk.fetchedAt) < range.freshFor {
                 return disk
             }
-            self?.markLoading(key, true)
-            if let disk { self?.store(disk, key: key) }
             let fresh = try? await HistoryNetwork.fetch(id: id, range: range)
             if let fresh { await HistoryDisk.write(fresh) }
             return fresh ?? disk
         }
         inFlight[key] = task
+        if publish { loading.insert(key) }
         let result = await task.value
         inFlight[key] = nil
-        markLoading(key, false)
-        if let result {
-            store(result, key: key)
-            failed.remove(key)
-        } else {
-            failed.insert(key)
+        if publish {
+            loading.remove(key)
+            if let result {
+                histories[key] = result
+                failed.remove(key)
+            } else {
+                failed.insert(key)
+            }
         }
         return result
     }
 
     /// Loads several cards, a few at a time, so a big collection doesn't flood TCGplayer.
+    /// Results are published in groups so screens redraw a handful of times, not once per card.
     func loadMany(_ ids: [String], _ range: HistoryRange, concurrency: Int = 4) async {
         var queue = Array(Set(ids)).filter { Int($0) != nil }
         guard !queue.isEmpty else { return }
-        await withTaskGroup(of: Void.self) { group in
+        var pending: [String: CardHistory] = [:]
+        var lastFlush = Date()
+        func flush() {
+            guard !pending.isEmpty else { return }
+            histories.merge(pending) { _, new in new }
+            pending.removeAll()
+            lastFlush = Date()
+        }
+        await withTaskGroup(of: (String, CardHistory?).self) { group in
             var running = 0
             while !queue.isEmpty || running > 0 {
                 while running < concurrency, let id = queue.popLast() {
                     running += 1
                     group.addTask { @MainActor in
-                        _ = await self.load(id, range)
+                        (id, await self.load(id, range, force: false, publish: false))
                     }
                 }
-                if running > 0 {
-                    _ = await group.next()
+                if running > 0, let (id, result) = await group.next() {
+                    running -= 1
+                    if let result { pending[Self.key(id, range)] = result }
+                    if Date().timeIntervalSince(lastFlush) > 0.8 { flush() }
+                } else if running > 0 {
                     running -= 1
                 }
             }
         }
+        flush()
     }
 
     private func markLoading(_ key: String, _ on: Bool) {
