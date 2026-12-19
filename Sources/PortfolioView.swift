@@ -497,14 +497,13 @@ struct PortfolioChart: View {
         let low = (values.min() ?? 0) * rate
         let high = (values.max() ?? 0) * rate
         let pad = max((high - low) * 0.12, max(high * 0.02, 1))
-        let floor = max(0, low - pad)
+        let baseline = max(0, low - pad)
         Chart {
             ForEach(points) { point in
                 AreaMark(
                     x: .value("Date", point.date),
-                    yStart: .value("Base", floor),
-                    yEnd: .value("Value", point.marketValue * rate),
-                    series: .value("Series", "Value")
+                    yStart: .value("Base", baseline),
+                    yEnd: .value("Value", point.marketValue * rate)
                 )
                 .interpolationMethod(.monotone)
                 .foregroundStyle(LinearGradient(colors: [Theme.gold.opacity(0.36), Theme.gold.opacity(0.0)], startPoint: .top, endPoint: .bottom))
@@ -544,7 +543,7 @@ struct PortfolioChart: View {
             }
         }
         .chartLegend(.hidden)
-        .chartYScale(domain: floor...(high + pad))
+        .chartYScale(domain: baseline...(high + pad))
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: range == .d7 ? 7 : 5)) { _ in
                 AxisGridLine().foregroundStyle(Theme.line.opacity(0.5))

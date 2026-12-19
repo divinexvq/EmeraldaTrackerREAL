@@ -279,8 +279,12 @@ final class Session {
         suggestionTask = Task {
             let sets = await SetCatalog.shared.suggestions(for: trimmed)
             guard !Task.isCancelled, query == text else { return }
-            let extra = sets.map {
-                SearchSuggestion(kind: .set, title: $0.name, detail: [$0.abbreviation, $0.japanese ? "Japanese" : nil, $0.releaseDate.map { String($0.prefix(4)) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+            let extra = sets.map { set -> SearchSuggestion in
+                var parts: [String] = []
+                if !set.abbreviation.isEmpty { parts.append(set.abbreviation) }
+                if set.japanese { parts.append("Japanese") }
+                if let date = set.releaseDate { parts.append(String(date.prefix(4))) }
+                return SearchSuggestion(kind: .set, title: set.name, detail: parts.joined(separator: " · "))
             }
             suggestions = dedupe(suggestions + extra)
         }

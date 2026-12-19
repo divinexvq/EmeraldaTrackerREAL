@@ -4,12 +4,12 @@ import Observation
 
 /// Small UI sounds, synthesized once at launch so the app ships no audio files.
 /// Every sound is short and quiet; Settings has an on/off switch and a volume.
-@MainActor
+/// Safe to call from anywhere: playback happens on its own queue.
 @Observable
-final class SoundFX {
+final class SoundFX: @unchecked Sendable {
     static let shared = SoundFX()
 
-    enum Effect: String, CaseIterable {
+    enum Effect: String, CaseIterable, Sendable {
         case tap        // any quiet button
         case press      // a prominent button
         case select     // sidebar, tabs, pills
@@ -32,19 +32,25 @@ final class SoundFX {
     private(set) var enabled: Bool
     private(set) var volume: Double
 
+    @ObservationIgnored private let queue = DispatchQueue(label: "PokemonTracker.SoundFX", qos: .userInteractive)
     @ObservationIgnored private let sampleRate = 44_100.0
+    @ObservationIgnored private let headless: Bool
+    // Everything below is only touched on `queue`.
     @ObservationIgnored private var engine: AVAudioEngine?
     @ObservationIgnored private var players: [AVAudioPlayerNode] = []
     @ObservationIgnored private var next = 0
     @ObservationIgnored private var buffers: [Effect: AVAudioPCMBuffer] = [:]
-    @ObservationIgnored private var lastPlayed: [Effect: Date] = [:]
+    @ObservationIgnored private var lastPlayed: [Effect: TimeInterval] = [:]
     @ObservationIgnored private var failed = false
-    @ObservationIgnored private let headless: Bool
+    @ObservationIgnored private var currentVolume: Float = 0.55
 
     private init() {
         let defaults = UserDefaults.standard
-        enabled = defaults.object(forKey: Keys.enabled) as? Bool ?? true
-        volume = defaults.object(forKey: Keys.volume) as? Double ?? 0.55
+        let storedEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? true
+        let storedVolume = defaults.object(forKey: Keys.volume) as? Double ?? 0.55
+        enabled = storedEnabled
+        volume = storedVolume
+        currentVolume = Float(storedVolume)
         headless = CommandLine.arguments.contains { $0.hasPrefix("--") }
     }
 
@@ -55,18 +61,32 @@ final class SoundFX {
     }
 
     func setVolume(_ value: Double) {
-        volume = min(1, max(0, value))
-        UserDefaults.standard.set(volume, forKey: Keys.volume)
-        engine?.mainMixerNode.outputVolume = Float(volume)
+        let clamped = min(1, max(0, value))
+        volume = clamped
+        UserDefaults.standard.set(clamped, forKey: Keys.volume)
+        queue.async {
+            self.currentVolume = Float(clamped)
+            self.engine?.mainMixerNode.outputVolume = Float(clamped)
+        }
     }
 
     func play(_ effect: Effect) {
-        guard enabled, !headless, !failed, volume > 0.001 else { return }
-        let now = Date()
-        if let last = lastPlayed[effect], now.timeIntervalSince(last) < 0.045 { return }
+        guard enabled, !headless, volume > 0.001 else { return }
+        queue.async { self.render(effect, force: false) }
+    }
+
+    /// Plays the sound for a preview in Settings, even right after another one.
+    func preview(_ effect: Effect) {
+        guard !headless else { return }
+        queue.async { self.render(effect, force: true) }
+    }
+
+    private func render(_ effect: Effect, force: Bool) {
+        guard !failed else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force, let last = lastPlayed[effect], now - last < 0.045 { return }
         lastPlayed[effect] = now
-        guard let engine = prepared() else { return }
-        guard let buffer = buffer(for: effect) else { return }
+        guard let engine = prepared(), let buffer = buffer(for: effect) else { return }
         if !engine.isRunning {
             do { try engine.start() } catch { return }
         }
@@ -75,12 +95,6 @@ final class SoundFX {
         player.stop()
         player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
         player.play()
-    }
-
-    /// Plays the sound for a preview in Settings, even right after another one.
-    func preview(_ effect: Effect) {
-        lastPlayed[effect] = nil
-        play(effect)
     }
 
     private func prepared() -> AVAudioEngine? {
@@ -96,7 +110,7 @@ final class SoundFX {
             engine.connect(player, to: engine.mainMixerNode, format: format)
             players.append(player)
         }
-        engine.mainMixerNode.outputVolume = Float(volume)
+        engine.mainMixerNode.outputVolume = currentVolume
         do {
             try engine.start()
         } catch {
