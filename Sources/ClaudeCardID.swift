@@ -185,10 +185,12 @@ final class ClaudeCardID: @unchecked Sendable {
             ["type": "text", "text": "Identify every Pokémon card or sealed product in this photo and report them with the tool."]
         ]
         let messages: [[String: Any]] = [["role": "user", "content": content]]
-        let choice: [String: String] = ["type": "tool", "name": CardIDSkill.toolName]
+        // Some models refuse a forced tool choice, so Claude picks the tool itself (the skill
+        // tells it to), and a JSON reply in plain text is read as a fallback.
+        let choice: [String: String] = ["type": "auto"]
         var body: [String: Any] = [:]
         body["model"] = model
-        body["max_tokens"] = 4000
+        body["max_tokens"] = 8000
         body["system"] = system
         body["tools"] = [CardIDSkill.tool]
         body["tool_choice"] = choice
@@ -215,8 +217,10 @@ final class ClaudeCardID: @unchecked Sendable {
                 throw ClaudeCardIDError.http(status, String(message.prefix(200)))
             }
             let envelope = try JSONDecoder().decode(MessageEnvelope.self, from: data)
-            guard let block = envelope.content.first(where: { $0.type == "tool_use" && $0.name == CardIDSkill.toolName }),
-                  let input = block.input else { throw ClaudeCardIDError.noAnswer }
+            let fromTool = envelope.content.first(where: { $0.type == "tool_use" && $0.name == CardIDSkill.toolName })?.input
+            let fromText = envelope.content.compactMap(\.text).joined(separator: "\n").isEmpty ? nil
+                : Self.toolInput(fromText: envelope.content.compactMap(\.text).joined(separator: "\n"))
+            guard let input = fromTool ?? fromText else { throw ClaudeCardIDError.noAnswer }
             let result = PhotoReadResult(
                 cards: input.cards.filter { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty },
                 photoNotes: input.photoNotes,
@@ -309,6 +313,24 @@ final class ClaudeCardID: @unchecked Sendable {
         var type: String
         var name: String?
         var input: ToolInput?
+        var text: String?
+
+        enum CodingKeys: String, CodingKey { case type, name, input, text }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            type = (try? container.decode(String.self, forKey: .type)) ?? ""
+            name = try? container.decodeIfPresent(String.self, forKey: .name)
+            input = try? container.decodeIfPresent(ToolInput.self, forKey: .input)
+            text = try? container.decodeIfPresent(String.self, forKey: .text)
+        }
+    }
+
+    /// Finds the {"cards": …} object in a plain-text answer, with or without a code fence.
+    private static func toolInput(fromText text: String) -> ToolInput? {
+        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end else { return nil }
+        let json = String(text[start...end])
+        return try? JSONDecoder().decode(ToolInput.self, from: Data(json.utf8))
     }
 
     private struct ToolInput: Decodable {
@@ -402,7 +424,7 @@ enum CardIDSkill {
 
     Sealed products (booster boxes, ETBs, packs, tins, collections): set is_sealed_product true, put the full product name in name, and fill set_name.
 
-    Answer only by calling the report_cards tool once. If there are no Pokémon cards in the photo, call it with an empty cards list and say what you see in photo_notes.
+    Answer only by calling the report_cards tool once. If you cannot call tools, reply with only the same JSON object the tool takes ({"cards": [...], "photo_notes": "..."}) and nothing else. If there are no Pokémon cards in the photo, report an empty cards list and say what you see in photo_notes.
     """
 
     static let tool: Any = (try? JSONSerialization.jsonObject(with: Data(toolJSON.utf8))) ?? [:] as [String: Any]

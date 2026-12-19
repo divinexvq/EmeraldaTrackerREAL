@@ -29,7 +29,7 @@ How to read a card:
 
 Sealed products (booster boxes, ETBs, packs, tins, collections): set is_sealed_product true, put the full product name in name, and fill set_name.
 
-Answer only by calling the report_cards tool once. If there are no Pokémon cards in the photo, call it with an empty cards list and say what you see in photo_notes.
+Answer only by calling the report_cards tool once. If you cannot call tools, reply with only the same JSON object the tool takes ({"cards": [...], "photo_notes": "..."}) and nothing else. If there are no Pokémon cards in the photo, report an empty cards list and say what you see in photo_notes.
 
 ## Output
 

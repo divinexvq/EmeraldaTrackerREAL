@@ -101,7 +101,6 @@ struct RootView: View {
             guard !CommandLine.arguments.contains("--self-check") else { return }
             await CurrencyStore.shared.refresh()
         }
-        .onAppear { Updater.shared.start() }
         .task {
             Updater.shared.start()
         }
