@@ -15,42 +15,63 @@ struct RootView: View {
                         .frame(width: 440)
                     Rectangle().fill(Theme.line).frame(width: 1)
                 }
-                ZStack(alignment: .topLeading) {
+                ZStack(alignment: .top) {
                     section
+                        .id(session.section)
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: 10)).combined(with: .scale(scale: 0.995, anchor: .top)),
+                            removal: .opacity
+                        ))
                     if let banner = session.banner {
                         BannerBar(banner: banner)
+                            .id(banner.text)
+                            .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.9, anchor: .top)))
+                            .zIndex(20)
+                            .onTapGesture { withAnimation(Motion.snappy) { session.banner = nil } }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .clipped()
+                .animation(Motion.smooth, value: session.section)
+                .animation(Motion.bouncy, value: session.banner)
                 if session.bundleOpen && session.section == .research && !session.tradeOpen {
                     Rectangle().fill(Theme.line).frame(width: 1)
                     BundleColumn()
                         .frame(width: 440)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else if showsDockedInspector {
                     Rectangle().fill(Theme.line).frame(width: 1)
                     InspectorView()
-                        .frame(width: 680)
+                        .frame(width: inspectorWidth)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .animation(Motion.smooth, value: showsDockedInspector)
+            .animation(Motion.smooth, value: session.bundleOpen)
+            .animation(Motion.smooth, value: showsTradeColumn)
             if showsInventoryPreview {
                 InspectorView(floating: true)
-                    .frame(width: 680)
+                    .frame(width: inspectorWidth)
                     .frame(maxHeight: .infinity)
+                    .background(.ultraThinMaterial)
                     .background(
-                LinearGradient(
-                            colors: [Theme.sidebar, Theme.sidebar.opacity(0.8)],
+                        LinearGradient(
+                            colors: [Theme.sidebar.opacity(0.96), Theme.sidebar.opacity(0.88)],
                             startPoint: .leading,
                             endPoint: .trailing
                         )
                     )
                     .overlay(alignment: .leading) {
-                        Rectangle().fill(Theme.line).frame(width: 1)
+                        Rectangle().fill(Theme.lineStrong).frame(width: 1)
                     }
+                    .shadow(color: .black.opacity(0.5), radius: 30, x: -10)
                     .contentShape(Rectangle())
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .animation(Motion.smooth, value: showsInventoryPreview)
         .background(Theme.bg)
+        .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(.dark)
         .sheet(item: $session.addRequest) { request in
             AddLotSheet(
@@ -119,6 +140,8 @@ struct RootView: View {
             PhotoIDView()
         }
     }
+
+    private var inspectorWidth: CGFloat { 600 }
 
     private var showsTradeColumn: Bool {
         session.tradeOpen && (session.section == .inventory || session.section == .research)

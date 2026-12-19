@@ -80,10 +80,30 @@ struct PokemonTrackerApp: App {
                 .environment(currency)
                 .frame(minWidth: 1280, minHeight: 700)
         }
-        .defaultSize(width: 1500, height: 860)
+        .defaultSize(width: 1500, height: 900)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {}
             ImportFromDevicesCommands()
+            CommandMenu("Go") {
+                ForEach(Array(AppSection.allCases.enumerated()), id: \.element.id) { index, section in
+                    Button(section.title) {
+                        SoundFX.shared.play(.select)
+                        withAnimation(Motion.snappy) { session.section = section }
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+                }
+                Divider()
+                Button("Search Cards") {
+                    withAnimation(Motion.snappy) { session.section = .research }
+                    session.focusSearchToken += 1
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                Button(SoundFX.shared.enabled ? "Turn Sounds Off" : "Turn Sounds On") {
+                    SoundFX.shared.setEnabled(!SoundFX.shared.enabled)
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+            }
             CommandMenu("Library") {
                 Button("Refresh Market Prices") {
                     Task { await session.refreshAll(using: library) }

@@ -26,7 +26,8 @@ swiftc \
   -framework Vision \
   -framework CoreImage \
   -framework CoreML \
-  -framework Accelerate
+  -framework Accelerate \
+  -framework AVFoundation
 
 cp "$ROOT/packaging/Info.plist" "$APP/Contents/Info.plist"
 
