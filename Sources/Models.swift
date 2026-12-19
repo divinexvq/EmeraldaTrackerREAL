@@ -457,6 +457,9 @@ struct AddRequest: Identifiable {
     let id = UUID()
     let card: RemoteCard
     let variant: String
+    /// Filled in by Photo ID from what Claude saw.
+    var condition: CardCondition = .nearMint
+    var grade: SlabGrade = .raw
 }
 
 struct SellRequest: Identifiable {

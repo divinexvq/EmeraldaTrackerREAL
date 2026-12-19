@@ -183,14 +183,4 @@ enum PokemonNames {
         return best
     }
 
-    static func fillEnglishName(_ reading: inout CardReading) {
-        guard reading.isForeign || reading.name.unicodeScalars.contains(where: { $0.value > 0x2FFF }) else { return }
-        if let name = english(fromPrinted: reading.name, copyrightYear: Int(reading.copyrightYear)) {
-            reading.englishName = name
-            reading.englishNameSource = "translated from “\(reading.name)”"
-        } else if let dex = Int(reading.dexNumber), let name = english(dex: dex) {
-            reading.englishName = name
-            reading.englishNameSource = "from Pokédex number \(dex)"
-        }
-    }
 }

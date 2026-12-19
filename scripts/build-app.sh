@@ -35,11 +35,6 @@ cp "$ROOT/packaging/EmeraldaEmporium.png" "$RES/EmeraldaEmporium.png"
 cp "$ROOT"/packaging/PSA*Slab.png "$RES/"
 cp "$ROOT/packaging/FirstEditionStamp.png" "$RES/FirstEditionStamp.png"
 cp "$ROOT/packaging/PokemonNames.json" "$RES/PokemonNames.json"
-if [[ -d "$ROOT/packaging/PhotoID/CardCLIP.mlmodelc" ]]; then
-  cp -R "$ROOT/packaging/PhotoID" "$RES/PhotoID"
-else
-  echo "Note: packaging/PhotoID is missing, so Photo ID will match by text only. Run scripts/make-photo-id-data.sh to build it."
-fi
 
 ICONSET="$ROOT/dist/AppIcon.iconset"
 rm -rf "$ICONSET"

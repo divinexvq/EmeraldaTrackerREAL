@@ -24,6 +24,8 @@ struct AddLotSheet: View {
         self.initialCollectionID = initialCollectionID
         _variant = State(initialValue: request.variant)
         _collectionID = State(initialValue: initialCollectionID)
+        _condition = State(initialValue: request.condition)
+        _grade = State(initialValue: request.grade)
         let quote = request.card.priceMap[request.variant]
         _unitCost = State(initialValue: quote?.best ?? 0)
     }
@@ -403,7 +405,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 16) {
             Text("Settings")
                 .font(.system(size: 20, weight: .semibold))
-            Text("Research sends your search to TCGPlayer and loads 100 cards at a time. Those prices are not saved.")
+            Text("Search asks TCGplayer for live prices and price history. Search results aren’t saved; your collection is.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -443,6 +445,10 @@ struct SettingsView: View {
 
             Divider().overlay(Theme.line)
 
+            PhotoIDSettingsSection()
+
+            Divider().overlay(Theme.line)
+
             SoundSettingsSection()
 
             Divider().overlay(Theme.line)
@@ -458,7 +464,7 @@ struct SettingsView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: libraryPath)])
             }
             .buttonStyle(QuietButtonStyle())
-            Text("This Mac saves the collection in iCloud Drive → PokemonTracker (library.json). The identifier key is copied there as card-webhook.json so the phone can upload photos and call the same webhook. On the phone, open Settings and choose that PokemonTracker folder.")
+            Text("This Mac saves the collection in iCloud Drive → PokemonTracker (library.json).")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -557,6 +563,77 @@ private struct SoundSettingsSection: View {
             }
             .disabled(!sound.enabled)
             Text("Short, quiet sounds for adding cards, sales, refreshes and navigation. ⇧⌘M turns them on or off.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct PhotoIDSettingsSection: View {
+    @State private var key = ""
+    @State private var hasKey = ClaudeCardID.shared.hasKey
+    @State private var model = ClaudeCardID.shared.model
+    @State private var status: String?
+    @State private var testing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Photo ID")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.faint)
+            HStack(spacing: 8) {
+                SecureField(hasKey ? "Key saved — paste a new one to replace it" : "Claude API key (sk-ant-…)", text: $key)
+                    .textFieldStyle(.roundedBorder)
+                Button("Save") {
+                    ClaudeCardID.shared.saveKey(key)
+                    key = ""
+                    hasKey = ClaudeCardID.shared.hasKey
+                    status = hasKey ? "Saved to your Keychain." : nil
+                    NotificationCenter.default.post(name: .claudeKeyChanged, object: nil)
+                    SoundFX.shared.play(.success)
+                }
+                .buttonStyle(GoldButtonStyle(enabled: !key.trimmingCharacters(in: .whitespaces).isEmpty))
+                .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            Picker("Model", selection: Binding(
+                get: { model },
+                set: { model = $0; ClaudeCardID.shared.model = $0 }
+            )) {
+                ForEach(ClaudeModel.allCases) { choice in
+                    Text(choice.title).tag(choice)
+                }
+            }
+            HStack(spacing: 8) {
+                Button(testing ? "Testing…" : "Test key") {
+                    testing = true
+                    Task {
+                        let problem = await ClaudeCardID.shared.testKey()
+                        status = problem ?? "The key works."
+                        SoundFX.shared.play(problem == nil ? .success : .error)
+                        testing = false
+                    }
+                }
+                .buttonStyle(QuietButtonStyle())
+                .disabled(!hasKey || testing)
+                if hasKey {
+                    Button("Remove key") {
+                        ClaudeCardID.shared.saveKey("")
+                        hasKey = false
+                        status = "Key removed."
+                        NotificationCenter.default.post(name: .claudeKeyChanged, object: nil)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.faint)
+                }
+                if let status {
+                    Text(status)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            Text("Each photo is sent to Claude with the card identifier skill and billed to this key by Anthropic, usually a cent or two per photo with Sonnet. Get a key at console.anthropic.com. It’s kept in your Mac’s Keychain.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)

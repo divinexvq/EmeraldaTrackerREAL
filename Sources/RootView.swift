@@ -101,10 +101,6 @@ struct RootView: View {
             guard !CommandLine.arguments.contains("--self-check") else { return }
             await CurrencyStore.shared.refresh()
         }
-        .task {
-            guard !CommandLine.arguments.contains(where: { $0.hasPrefix("--") }) else { return }
-            await CardIdentifier.shared.maintain()
-        }
         .onAppear {
             library.quoteFor = { lot in
                 session.price(for: lot)

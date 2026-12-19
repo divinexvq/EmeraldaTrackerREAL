@@ -3,10 +3,7 @@ import Foundation
 enum SelfCheck {
     @MainActor
     static func run(library: Library) async -> Int32 {
-        if let reason = CardFinder.separationCheck() {
-            return fail(reason)
-        }
-        if let reason = CardIdentifier.logicCheck() {
+        if let reason = photoIDCheck() {
             return fail(reason)
         }
         let jsonPaste = BrowserCookies.pairs(from: "{\"token\":\"abc\",\"username\":\"me\"}", defaultName: "sessionToken")

@@ -36,27 +36,10 @@ struct PokemonTrackerApp: App {
             }
             exit(0)
         }
-        if let flag = CommandLine.arguments.firstIndex(of: "--find-cards") {
-            let paths = Array(CommandLine.arguments[CommandLine.arguments.index(after: flag)...])
-            Task { @MainActor in
-                exit(await PhotoIDCommand.find(paths: paths))
-            }
-        }
-        if let flag = CommandLine.arguments.firstIndex(of: "--photo-memory") {
-            _ = flag
-            Task { @MainActor in
-                exit(PhotoIDCommand.memoryCheck())
-            }
-        }
         if let flag = CommandLine.arguments.firstIndex(of: "--identify-photo") {
             let paths = Array(CommandLine.arguments[CommandLine.arguments.index(after: flag)...])
             Task { @MainActor in
                 exit(await PhotoIDCommand.run(paths: paths))
-            }
-        }
-        if CommandLine.arguments.contains("--card-identifier-check") {
-            Task { @MainActor in
-                exit(await CardIdentifier.check())
             }
         }
         if CommandLine.arguments.contains("--phone-photo-check") {
