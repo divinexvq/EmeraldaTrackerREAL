@@ -24,6 +24,8 @@ struct SidebarView: View {
 
             Spacer(minLength: 8)
 
+            UpdateReadyPill()
+
             if let show = library.activeShow {
                 LiveShowPill(name: show.name)
                     .transition(.scale.combined(with: .opacity))

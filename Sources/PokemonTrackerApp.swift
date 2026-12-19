@@ -68,6 +68,7 @@ struct PokemonTrackerApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             ImportFromDevicesCommands()
+            UpdateCommands()
             CommandMenu("Go") {
                 ForEach(Array(AppSection.allCases.enumerated()), id: \.element.id) { index, section in
                     Button(section.title) {

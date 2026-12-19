@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -19,6 +22,8 @@ jobs:
 
       - name: Build PokemonTracker.app
         shell: bash
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
         run: |
           set -o pipefail
           zsh scripts/build-app.sh 2>&1 | tee build.log
@@ -44,3 +49,22 @@ jobs:
           name: PokemonTracker-app
           path: dist/PokemonTracker.zip
           retention-days: 14
+
+      - name: Publish update
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/redesign-collectr')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          # The app's updater reads the latest release and installs it.
+          gh release create "build-$BUILD" dist/PokemonTracker.zip \
+            --target "$GITHUB_SHA" \
+            --title "Build $BUILD" \
+            --notes "$(git log -1 --pretty=%s)" \
+            --latest
+          # Keep the ten newest builds.
+          gh release list --limit 100 --json tagName -q '.[].tagName' | { grep '^build-' || true; } | sort -t- -k2 -n -r | tail -n +11 | while read -r tag; do
+            gh release delete "$tag" --yes --cleanup-tag || true
+          done

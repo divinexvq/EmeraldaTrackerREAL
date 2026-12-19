@@ -30,6 +30,10 @@ swiftc \
   -framework AVFoundation
 
 cp "$ROOT/packaging/Info.plist" "$APP/Contents/Info.plist"
+if [[ -n "${BUILD_NUMBER:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 2.$BUILD_NUMBER" "$APP/Contents/Info.plist"
+fi
 
 cp "$ROOT/packaging/EmeraldaEmporium.png" "$RES/EmeraldaEmporium.png"
 cp "$ROOT"/packaging/PSA*Slab.png "$RES/"

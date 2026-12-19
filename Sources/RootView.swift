@@ -101,6 +101,9 @@ struct RootView: View {
             guard !CommandLine.arguments.contains("--self-check") else { return }
             await CurrencyStore.shared.refresh()
         }
+        .task {
+            Updater.shared.start()
+        }
         .onAppear {
             library.quoteFor = { lot in
                 session.price(for: lot)
