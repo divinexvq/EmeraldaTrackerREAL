@@ -1,0 +1,28 @@
+appId: com.emeraldaemporium.tracker
+productName: Emeralda Tracker
+executableName: EmeraldaTracker
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+extraMetadata:
+  main: dist-electron/main.js
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.png
+  artifactName: EmeraldaTracker-Setup.${ext}
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Emeralda Tracker
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+publish: null

@@ -1,0 +1,72 @@
+name: Build Windows app
+
+on:
+  push:
+    paths: ["windows/**", ".github/workflows/build-windows.yml"]
+  pull_request:
+    paths: ["windows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: windows
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Engine tests (library, prices, search, sync format)
+        run: npm test
+
+      - name: Build installer
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          set -euo pipefail
+          npm version "1.0.${BUILD_NUMBER}" --no-git-tag-version --allow-same-version
+          npm run dist
+          ls -la release
+          test -f release/EmeraldaTracker-Setup.exe
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: EmeraldaTracker-Setup
+          path: windows/release/EmeraldaTracker-Setup.exe
+          retention-days: 14
+
+      - name: Publish update
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/redesign-collectr')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          # Never marked latest: the Mac updater reads the latest release, and these are for Windows.
+          gh release create "windows-$BUILD" release/EmeraldaTracker-Setup.exe \
+            --target "$GITHUB_SHA" \
+            --title "Windows build $BUILD" \
+            --notes "$(git log -1 --pretty=%s)" \
+            --latest=false
+          gh release list --limit 100 --json tagName -q '.[].tagName' | { grep '^windows-' || true; } | sort -t- -k2 -n -r | tail -n +11 | while read -r tag; do
+            gh release delete "$tag" --yes --cleanup-tag || true
+          done
