@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           find_id() {
             npx --yes wrangler@4 d1 list --json 2>/dev/null \
-              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const l=JSON.parse(s||"[]");const d=l.find(x=>x.name==="emeralda-sync");process.stdout.write(d?(d.uuid||d.database_id||""):"")})'
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let l=[];try{const i=s.indexOf("[");l=JSON.parse(i<0?"[]":s.slice(i))}catch(e){};const d=l.find(x=>x.name==="emeralda-sync");process.stdout.write(d?(d.uuid||d.database_id||""):"")})'
           }
           ID=$(find_id || true)
           if [ -z "$ID" ]; then
