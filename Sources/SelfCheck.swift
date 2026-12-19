@@ -9,20 +9,11 @@ enum SelfCheck {
         if let reason = CardIdentifier.logicCheck() {
             return fail(reason)
         }
-        guard CollectrPricePicker.pick(
-            [CollectrHit(name: "Eevee", number: "51", set: "Jungle", price: 4),
-             CollectrHit(name: "Eevee", number: "51", set: "Base", price: 9)],
-            name: "Eevee",
-            number: "51",
-            setName: "Jungle"
-        ) == 4.0 else {
-            return fail("Collectr price match picked the wrong card")
-        }
-        let collectrPaste = BrowserCookies.pairs(from: "{\"token\":\"abc\",\"username\":\"me\"}", defaultName: "collectrToken")
+        let jsonPaste = BrowserCookies.pairs(from: "{\"token\":\"abc\",\"username\":\"me\"}", defaultName: "sessionToken")
         let ebayPaste = BrowserCookies.pairs(from: "cookie: ebay=ab=c; nonsession=two; Path=/; Secure\npriority\nu=0, i\nreferer\nhttps://www.ebay.com.au/sch/i.html", defaultName: nil)
-        guard collectrPaste.count == 1,
-              collectrPaste[0].name == "collectrToken",
-              collectrPaste[0].value.contains("abc"),
+        guard jsonPaste.count == 1,
+              jsonPaste[0].name == "sessionToken",
+              jsonPaste[0].value.contains("abc"),
               ebayPaste.count == 2,
               ebayPaste[0].value == "ab=c",
               ebayPaste[1].name == "nonsession" else {

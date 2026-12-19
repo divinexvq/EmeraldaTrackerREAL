@@ -94,25 +94,7 @@ final class SessionCookies {
     static let shared = SessionCookies()
 
     private(set) var revision = 0
-    var collectrStatus = ""
     var ebayStatus = ""
-
-    func saveCollectr(_ text: String) async -> Bool {
-        let pairs = BrowserCookies.pairs(from: text, defaultName: "collectrToken")
-        guard pairs.contains(where: { $0.name == "collectrToken" }) else {
-            collectrStatus = "Paste the collectrToken value from app.getcollectr.com."
-            return false
-        }
-        let saved = await BrowserCookies.install(pairs, domain: ".getcollectr.com")
-        guard saved > 0 else {
-            collectrStatus = "That cookie could not be saved."
-            return false
-        }
-        CollectrSession.shared.markReady()
-        revision += 1
-        collectrStatus = "Collectr cookie saved on this Mac."
-        return true
-    }
 
     func saveEbay(_ text: String) async -> Bool {
         let pairs = BrowserCookies.pairs(from: text, defaultName: nil)

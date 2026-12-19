@@ -81,6 +81,35 @@ struct CardThumb: View {
     }
 }
 
+struct ConditionChooser: View {
+    var value: CardCondition
+    var onChange: (CardCondition) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(CardCondition.allCases, id: \.self) { item in
+                Button {
+                    onChange(item)
+                } label: {
+                    Text(item.shortName)
+                        .font(.system(size: 12, weight: value == item ? .semibold : .regular))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .foregroundStyle(value == item ? Theme.text : Theme.muted)
+                        .background {
+                            if value == item {
+                                Capsule().fill(Color.white.opacity(0.22))
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(.thinMaterial, in: Capsule())
+    }
+}
+
 struct Eyebrow: View {
     var text: String
 

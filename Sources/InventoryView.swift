@@ -417,7 +417,7 @@ struct InventoryView: View {
             parts.append("Manual price")
         }
         let condition = CardCondition.resolve(lot.condition)
-        if lot.grade == nil, condition != .nearMint {
+        if SlabGrade.resolve(lot.grade) == .raw, condition != .nearMint {
             parts.append(condition.shortName)
         }
         return parts.joined(separator: " · ")

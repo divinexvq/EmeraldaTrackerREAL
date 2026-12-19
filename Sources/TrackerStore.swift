@@ -4,7 +4,7 @@ import Foundation
 /// on the same Apple ID can open the same files. Webhook keys stay in Application Support.
 enum TrackerStore {
     static let folderName = "PokemonTracker"
-    private static let synced = ["library.json", "photo-examples.json", "photo-examples.f16"]
+    private static let synced = ["library.json", "photo-examples.json", "photo-examples.f16", "card-webhook.json"]
 
     /// Folder for library.json and remembered photos. Self-check still uses POKEMON_TRACKER_LIBRARY.
     static func dataDirectory() -> URL {
@@ -49,6 +49,15 @@ enum TrackerStore {
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
             return nil
+        }
+        let marker = directory.appendingPathComponent(".emeralda-shared")
+        if !fileManager.fileExists(atPath: marker.path) {
+            try? Data("iCloud Drive/PokemonTracker".utf8).write(to: marker)
+        }
+        let webhook = directory.appendingPathComponent("card-webhook.json")
+        let localWebhook = localDirectory().appendingPathComponent("card-webhook.json")
+        if !fileManager.fileExists(atPath: webhook.path), fileManager.fileExists(atPath: localWebhook.path) {
+            try? fileManager.copyItem(at: localWebhook, to: webhook)
         }
         return directory
     }

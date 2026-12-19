@@ -276,17 +276,9 @@ struct BundleColumn: View {
             }
 
             if SlabGrade.resolve(line.grade) == .raw {
-                Picker("Condition", selection: Binding(
-                    get: { CardCondition.resolve(line.condition) },
-                    set: { condition in
-                        session.updateBundleLine(line.id) { $0.condition = condition.stored }
-                    }
-                )) {
-                    ForEach(CardCondition.allCases) { condition in
-                        Text(condition.shortName).tag(condition)
-                    }
+                ConditionChooser(value: CardCondition.resolve(line.condition)) { condition in
+                    session.updateBundleLine(line.id) { $0.condition = condition.stored }
                 }
-                .pickerStyle(.segmented)
             }
 
             CurrencyAmountField(

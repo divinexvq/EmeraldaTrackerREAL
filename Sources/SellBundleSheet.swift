@@ -174,7 +174,7 @@ struct SellBundleSheet: View {
                 Stepper(value: Binding(
                     get: { draft.quantity },
                     set: { quantity in
-                        update(draft.id) { $0.quantity = quantity }
+                        setQuantity(id: draft.id, quantity: quantity)
                     }
                 ), in: 1...max(lot.quantity, 1)) {
                     Text("Qty \(draft.quantity)")
@@ -226,6 +226,24 @@ struct SellBundleSheet: View {
         var draft = drafts[index]
         change(&draft)
         drafts[index] = draft
+    }
+
+    private func setQuantity(id: UUID, quantity: Int) {
+        let before = askingTotal()
+        update(id) { $0.quantity = quantity }
+        let after = askingTotal()
+        if before > 0, after > 0 {
+            salePrice = (salePrice * after / before * 100).rounded() / 100
+        } else if after > 0 {
+            salePrice = after
+        }
+    }
+
+    private func askingTotal() -> Double {
+        draftedLots.reduce(0) { sum, row in
+            let unit = listEach(row.lot, draft: row.draft) ?? marketEach(row.lot, draft: row.draft) ?? 0
+            return sum + unit * Double(row.draft.quantity)
+        }
     }
 
     private func record(_ allocation: [BundleCost.Result]?) {

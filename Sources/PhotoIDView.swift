@@ -39,6 +39,8 @@ struct PhotoItem: Identifiable {
     var ignoreIdentifier = false
     /// Auto sent this whole photo and expects a list of cards back.
     var sentWholePhoto = false
+    var identifyStage: IdentifyStage?
+    var identifyStageStarted: Date?
 
     var name: String {
         let file = url.deletingPathExtension().lastPathComponent
@@ -370,6 +372,22 @@ final class PhotoIDStore {
     func update(_ id: UUID, _ change: (inout PhotoItem) -> Void) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         change(&items[index])
+        switch items[index].status {
+        case .failed, .done:
+            items[index].identifyStage = nil
+            items[index].identifyStageStarted = nil
+        default:
+            break
+        }
+    }
+
+    func setIdentifyStage(_ id: UUID, _ stage: IdentifyStage) {
+        update(id) {
+            if $0.identifyStage == stage { return }
+            $0.identifyStage = stage
+            $0.identifyStageStarted = Date()
+            $0.status = .working(stage.title)
+        }
     }
 
     private func runQueue() {
@@ -398,7 +416,7 @@ final class PhotoIDStore {
         guard let item = items.first(where: { $0.id == id }) else { return }
         let generation = scanGeneration
         let url = item.url
-        update(id) { $0.status = .working("Identifying…") }
+        setIdentifyStage(id, .identifying)
         let image = await Task.detached(priority: .userInitiated) { PhotoReader.loadImage(url) }.value
         guard generation == scanGeneration, items.contains(where: { $0.id == id }) else { return }
         guard let image else {
@@ -424,6 +442,7 @@ final class PhotoIDStore {
     /// One photo came back as several cards. Each card is searched on TCGPlayer.
     func finishIdentifierList(_ id: UUID, generation: Int, cards: [CardIdentifier.ParsedCard], partial: Bool, error: String) async {
         guard generation == scanGeneration, let source = items.first(where: { $0.id == id }), !source.ignoreIdentifier else { return }
+        setIdentifyStage(id, .received)
         guard !cards.isEmpty else {
             let reason = error.isEmpty ? "The identifier could not read this photo." : error
             update(id) { $0.status = .failed(reason) }
@@ -493,9 +512,9 @@ final class PhotoIDStore {
             guard let image else { continue }
             update(item.id) {
                 $0.input = image
-                $0.status = .working("Identifying…")
                 $0.message = "The return address changed. Sending the photo again."
             }
+            setIdentifyStage(item.id, .identifying)
             let language = item.sentWholePhoto ? "" : item.reading.language
             guard await CardIdentifier.shared.submit(itemID: item.id, generation: generation, image: image, language: language, expectsList: item.sentWholePhoto) else {
                 let detail = CardIdentifier.shared.failure.isEmpty ? "The card identifier could not be reached." : "The card identifier could not be reached (\(CardIdentifier.shared.failure))."
@@ -506,7 +525,17 @@ final class PhotoIDStore {
     }
 
     private func isIdentifying(_ item: PhotoItem) -> Bool {
-        if case .working(let text) = item.status { return text == "Identifying…" }
+        if let stage = item.identifyStage {
+            return stage == .identifying || stage == .sending || stage == .waiting || stage == .received
+        }
+        if case .working(let text) = item.status {
+            switch text {
+            case "Identifying…", "Identifying", "Sending to AI bot", "Waiting on results", "Received results":
+                return true
+            default:
+                return false
+            }
+        }
         return false
     }
 
@@ -514,16 +543,15 @@ final class PhotoIDStore {
     /// If the identifier cannot be reached, the photo is matched on this Mac as before.
     func finishIdentifier(_ id: UUID, generation: Int, card: CardIdentifier.ParsedCard, partial: Bool, usePhoto: Bool = true) async {
         guard generation == scanGeneration, let item = items.first(where: { $0.id == id }), !item.ignoreIdentifier else { return }
+        setIdentifyStage(id, .received)
         if !card.position.isEmpty { update(id) { $0.place = card.position } }
         await searchIdentified(id, card: card, partial: partial, photo: usePhoto ? (item.crop ?? item.input) : nil, art: usePhoto ? item.art : nil)
     }
 
     private func searchIdentified(_ id: UUID, card: CardIdentifier.ParsedCard, partial: Bool, photo: CGImage? = nil, art: ArtPrint? = nil) async {
         let reading = card.asReading()
-        update(id) {
-            $0.reading = reading
-            $0.status = .working("Checking TCGPlayer…")
-        }
+        update(id) { $0.reading = reading }
+        setIdentifyStage(id, .processing)
         let outcome = await matcher.match(reading: reading, art: art, photo: photo) { text in
             await PhotoIDStore.shared.update(id) { $0.status = .working(text) }
         }
@@ -594,7 +622,7 @@ final class PhotoIDStore {
             return
         }
         if useIdentifier, !item.ignoreIdentifier, CardIdentifier.isConfigured(), let image = item.crop ?? item.input {
-            update(id) { $0.status = .working("Identifying…") }
+            setIdentifyStage(id, .identifying)
             let language = item.reading.language
             let generation = scanGeneration
             if await CardIdentifier.shared.submit(itemID: id, generation: generation, image: image, language: language) {
@@ -603,7 +631,7 @@ final class PhotoIDStore {
             let detail = CardIdentifier.shared.failure.isEmpty ? "" : " (\(CardIdentifier.shared.failure))"
             update(id) { $0.message = "The card identifier could not be reached\(detail). Matching from the photo on this Mac." }
         }
-        update(id) { $0.status = .working("Finding the card…") }
+        setIdentifyStage(id, .processing)
         let reading = item.reading
         let art = item.art
         let crop = item.crop
@@ -1004,7 +1032,7 @@ private struct PhotoRow: View {
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                 status
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(8)
         .background(selected ? Theme.surface2 : Theme.surface.opacity(0.5))
@@ -1017,11 +1045,15 @@ private struct PhotoRow: View {
         case .waiting:
             Text("Waiting…").font(.system(size: 11)).foregroundStyle(Theme.faint)
         case .working(let text):
-            HStack(spacing: 4) {
-                ProgressView().controlSize(.mini)
-                Text(text).lineLimit(1)
+            if let stage = item.identifyStage, let started = item.identifyStageStarted {
+                IdentifyProgressBar(stage: stage, started: started, compact: true)
+            } else {
+                HStack(spacing: 4) {
+                    ProgressView().controlSize(.mini)
+                    Text(text).lineLimit(1)
+                }
+                .font(.system(size: 11)).foregroundStyle(Theme.muted)
             }
-            .font(.system(size: 11)).foregroundStyle(Theme.muted)
         case .failed(let text):
             Text(text).font(.system(size: 11)).foregroundStyle(Theme.down).lineLimit(2)
         case .done:
@@ -1151,7 +1183,7 @@ private struct BulkPhotoView: View {
     private func statusText(_ item: PhotoItem) -> String {
         switch item.status {
         case .waiting: "Waiting…"
-        case .working(let text): text
+        case .working(let text): item.identifyStage?.title ?? text
         case .failed(let text): text
         case .done: "Not identified"
         }
@@ -1182,15 +1214,17 @@ private struct PhotoResultView: View {
                 HStack {
                     Text(item.name).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
                     Spacer()
-                    if case .working(let text) = item.status {
+                    if case .working = item.status, item.identifyStage == nil {
                         ProgressView().controlSize(.small)
-                        Text(text).font(.system(size: 12)).foregroundStyle(Theme.muted)
                     } else if item.bundlePick != nil {
                         Button("Add to bundle") {
                             addBundle([item])
                         }
                         .buttonStyle(GoldButtonStyle())
                     }
+                }
+                if let stage = item.identifyStage, let started = item.identifyStageStarted {
+                    IdentifyProgressBar(stage: stage, started: started)
                 }
                 if case .failed(let text) = item.status {
                     notice(text, symbol: "xmark.octagon", color: Theme.down)

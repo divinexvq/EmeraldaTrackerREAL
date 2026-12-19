@@ -73,7 +73,7 @@ struct TradeColumn: View {
         }
         let outgoingTotal = session.tradeOffers.reduce(0.0) { sum, offer in
             guard let market = offerBasis(offer) else { return sum }
-            return sum + TradeCost.unitCost(market: market, percent: percent) * Double(offer.quantity)
+            return sum + market * Double(offer.quantity)
         }
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
@@ -211,7 +211,7 @@ struct TradeColumn: View {
 
     private func offerRow(_ offer: TradeOffer, lot: Lot, percent: Double) -> some View {
         let automatic = lot.priceOverride ?? lot.marketPrice ?? session.price(for: lot)?.market
-        let value = offerBasis(offer).map { TradeCost.unitCost(market: $0, percent: percent) * Double(offer.quantity) }
+        let value = offerBasis(offer).map { $0 * Double(offer.quantity) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 CardThumb(urlString: lot.imageSmall, width: 36, grade: lot.grade)
@@ -336,17 +336,9 @@ struct TradeColumn: View {
                 }
             }
 
-            Picker("Condition", selection: Binding(
-                get: { CardCondition.resolve(line.condition) },
-                set: { condition in
-                    session.updateTradeLine(line.id) { $0.condition = condition.stored }
-                }
-            )) {
-                ForEach(CardCondition.allCases) { condition in
-                    Text(condition.shortName).tag(condition)
-                }
+            ConditionChooser(value: CardCondition.resolve(line.condition)) { condition in
+                session.updateTradeLine(line.id) { $0.condition = condition.stored }
             }
-            .pickerStyle(.segmented)
 
             CurrencyAmountField(
                 title: line.publishedMarket == nil ? "Market" : "Market override",
@@ -412,7 +404,7 @@ struct TradeColumn: View {
         }
         let outgoing = session.tradeOffers.compactMap { offer -> (id: UUID, quantity: Int, unitPrice: Double)? in
             guard let market = offerBasis(offer) else { return nil }
-            return (offer.id, offer.quantity, TradeCost.unitCost(market: market, percent: percent))
+            return (offer.id, offer.quantity, market)
         }
         guard lines.count == session.tradeLines.count,
               outgoing.count == session.tradeOffers.count,

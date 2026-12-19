@@ -16,6 +16,8 @@ final class Library {
     var loadError: String?
     let fileURL: URL
     private var snapshotTask: Task<Void, Never>?
+    private var lastPlayedConditions: [UUID: String] = [:]
+    private var clearedConditions: Set<UUID> = []
 
     private let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -549,7 +551,6 @@ final class Library {
             lots[index].highPrice = nil
             lots[index].priceUpdatedAt = nil
         } else {
-            lots[index].condition = nil
             if previous == .raw || lots[index].priceOverride == nil {
                 lots[index].priceOverride = nil
                 lots[index].marketPrice = nil
@@ -583,12 +584,21 @@ final class Library {
         guard SlabGrade.resolve(lots[index].grade) == .raw else { return }
         let stored = condition.stored
         guard lots[index].condition != stored else { return }
-        lots[index].condition = stored
-        lots[index].marketPrice = nil
-        lots[index].lowPrice = nil
-        lots[index].midPrice = nil
-        lots[index].highPrice = nil
-        lots[index].priceUpdatedAt = nil
+        if stored == nil {
+            clearedConditions.insert(id)
+            lastPlayedConditions.removeValue(forKey: id)
+        } else {
+            clearedConditions.remove(id)
+            lastPlayedConditions[id] = stored
+        }
+        var updated = lots[index]
+        updated.condition = stored
+        updated.marketPrice = nil
+        updated.lowPrice = nil
+        updated.midPrice = nil
+        updated.highPrice = nil
+        updated.priceUpdatedAt = nil
+        lots[index] = updated
         save()
         scheduleSnapshot()
     }
@@ -750,6 +760,7 @@ final class Library {
             pricePoints = document.pricePoints
             shows = document.shows
             events = document.events
+            rememberPlayedConditions()
         } catch {
             let backup = fileURL.deletingPathExtension().appendingPathExtension("bad.json")
             try? FileManager.default.removeItem(at: backup)
@@ -758,7 +769,28 @@ final class Library {
         }
     }
 
+    private func restorePlayedConditions() {
+        for index in lots.indices {
+            let id = lots[index].id
+            guard lots[index].condition == nil,
+                  !clearedConditions.contains(id),
+                  let kept = lastPlayedConditions[id] else { continue }
+            lots[index].condition = kept
+        }
+    }
+
+    private func rememberPlayedConditions() {
+        for lot in lots {
+            if let condition = lot.condition, CardCondition.resolve(condition) != .nearMint {
+                lastPlayedConditions[lot.id] = condition
+            } else if clearedConditions.contains(lot.id) {
+                lastPlayedConditions.removeValue(forKey: lot.id)
+            }
+        }
+    }
+
     private func save() {
+        restorePlayedConditions()
         let document = LibraryDocument(
             version: 1,
             collections: collections,
@@ -772,6 +804,7 @@ final class Library {
         do {
             let data = try encoder.encode(document)
             try data.write(to: fileURL, options: .atomic)
+            rememberPlayedConditions()
             saveError = nil
         } catch {
             saveError = "Could not save the library. \(error.localizedDescription)"

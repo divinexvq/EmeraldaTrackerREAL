@@ -8,9 +8,9 @@ struct InspectorView: View {
 
     var body: some View {
         Group {
-            if session.section == .inventory, let id = session.selectedLotID, let lot = library.lots.first(where: { $0.id == id }) {
-                LotInspector(lot: lot)
-                    .id(lot.id)
+            if session.section == .inventory, let id = session.selectedLotID, library.lots.contains(where: { $0.id == id }) {
+                LotInspector(lotID: id)
+                    .id(id)
             } else if session.section == .research, let card = session.selectedCard {
                 CardInspector(card: card)
                     .id(card.id)
@@ -29,7 +29,7 @@ struct InspectorView: View {
 }
 
 private struct LotInspector: View {
-    var lot: Lot
+    var lotID: UUID
     @Environment(Library.self) private var library
     @Environment(Session.self) private var session
     @State private var notes = ""
@@ -40,6 +40,13 @@ private struct LotInspector: View {
     @State private var priceMessage: String?
 
     var body: some View {
+        if let lot = library.lots.first(where: { $0.id == lotID }) {
+            lotBody(lot)
+        }
+    }
+
+    @ViewBuilder
+    private func lotBody(_ lot: Lot) -> some View {
         let quote = session.price(for: lot)
         let market = PortfolioMath.unitMarket(lot, quote: quote)
         let remote = session.detailCache[lot.cardID]
@@ -90,15 +97,15 @@ private struct LotInspector: View {
                     }
                 }
                 if SlabGrade.resolve(lot.grade) == .raw {
-                    Picker("Condition", selection: Binding(
-                        get: { CardCondition.resolve(lot.condition) },
-                        set: { library.setCondition(id: lot.id, condition: $0) }
-                    )) {
-                        ForEach(CardCondition.allCases) { condition in
-                            Text(condition.shortName).tag(condition)
+                    ConditionChooser(value: CardCondition.resolve(lot.condition)) { newCondition in
+                        library.setCondition(id: lot.id, condition: newCondition)
+                        Task {
+                            await session.ensureConditions(
+                                cardID: lot.cardID,
+                                language: session.listingLanguage(cardID: lot.cardID)
+                            )
                         }
                     }
-                    .pickerStyle(.segmented)
                 }
 
                 statLine("On hand", "\(lot.quantity)")
@@ -229,11 +236,7 @@ private struct LotInspector: View {
                             .foregroundStyle(Theme.muted)
                     } else {
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Eyebrow(text: "TCGPlayer")
-                                Spacer()
-                                CollectrAverage(name: lot.name, setName: lot.setName, number: lot.number)
-                            }
+                            Eyebrow(text: "TCGPlayer")
                             if let updated = remote.tcgplayer?.updatedAt {
                                 Text("TCGPlayer updated \(updated)")
                                     .font(.system(size: 11))
@@ -442,20 +445,12 @@ private struct CardInspector: View {
                     .buttonStyle(GoldButtonStyle())
 
                 if card.priceMap.isEmpty {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("No TCGPlayer price is published for this card yet. You can still add it and type what you paid.")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.muted)
-                        Spacer(minLength: 8)
-                        CollectrAverage(name: card.name, setName: card.set.name, number: card.number ?? "")
-                    }
+                    Text("No TCGPlayer price is published for this card yet. You can still add it and type what you paid.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.muted)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Eyebrow(text: "TCGPlayer")
-                            Spacer()
-                            CollectrAverage(name: card.name, setName: card.set.name, number: card.number ?? "")
-                        }
+                        Eyebrow(text: "TCGPlayer")
                         if let updated = card.tcgplayer?.updatedAt {
                             Text("Updated \(updated)")
                                 .font(.system(size: 11))
@@ -592,64 +587,6 @@ private struct SaleInspector: View {
             Text(value).foregroundStyle(Theme.text).figure(13, weight: .semibold)
         }
         .font(.system(size: 13))
-    }
-}
-
-private struct CollectrAverage: View {
-    var name: String
-    var setName: String
-    var number: String
-    @State private var quote: CollectrQuote = .missing
-    @State private var loading = true
-    @State private var showSignIn = false
-
-    var body: some View {
-        let _ = CurrencyStore.shared.displayCode
-        VStack(alignment: .trailing, spacing: 2) {
-            Eyebrow(text: "Collectr")
-            Text(priceText)
-                .figure(13, weight: .semibold)
-                .foregroundStyle(Theme.text)
-            if case .signedOut = quote, !loading {
-                Button("Sign in") { showSignIn = true }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.gold)
-            } else {
-                Text(caption)
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.faint)
-            }
-        }
-        .frame(width: 92, alignment: .trailing)
-        .task(id: "\(name)|\(setName)|\(number)|\(SessionCookies.shared.revision)") {
-            loading = true
-            quote = await CollectrSession.shared.quote(name: name, setName: setName, number: number)
-            loading = false
-        }
-        .sheet(isPresented: $showSignIn) {
-            CollectrLoginSheet {
-                loading = true
-                Task {
-                    quote = await CollectrSession.shared.quote(name: name, setName: setName, number: number)
-                    loading = false
-                }
-            }
-        }
-    }
-
-    private var priceText: String {
-        if loading { return "…" }
-        if case .price(let amount) = quote { return Money.usd(amount) }
-        return "—"
-    }
-
-    private var caption: String {
-        switch quote {
-        case .price: return "Average"
-        case .missing: return "No match"
-        case .signedOut: return "Sign in"
-        }
     }
 }
 

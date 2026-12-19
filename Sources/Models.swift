@@ -1,6 +1,6 @@
 import Foundation
 
-enum CardCondition: String, CaseIterable, Identifiable, Codable {
+enum CardCondition: String, CaseIterable, Identifiable, Hashable, Codable {
     case nearMint = "Near Mint"
     case lightlyPlayed = "Lightly Played"
     case moderatelyPlayed = "Moderately Played"
@@ -20,8 +20,16 @@ enum CardCondition: String, CaseIterable, Identifiable, Codable {
     }
 
     static func resolve(_ raw: String?) -> CardCondition {
-        guard let raw, let match = CardCondition(rawValue: raw) else { return .nearMint }
-        return match
+        guard let raw else { return .nearMint }
+        if let match = CardCondition(rawValue: raw) { return match }
+        switch raw.lowercased().replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ") {
+        case "nm", "near mint", "nearmint": return .nearMint
+        case "lp", "lightly played", "lightlyplayed": return .lightlyPlayed
+        case "mp", "moderately played", "moderatelyplayed": return .moderatelyPlayed
+        case "hp", "heavily played", "heavilyplayed": return .heavilyPlayed
+        case "dmg", "damaged": return .damaged
+        default: return .nearMint
+        }
     }
 
     var stored: String? {

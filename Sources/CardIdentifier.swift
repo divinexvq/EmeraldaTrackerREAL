@@ -142,7 +142,7 @@ final class CardIdentifier: @unchecked Sendable {
                 return message.isEmpty ? nil : message
             }.first ?? ""
         }
-        guard !result.jobID.isEmpty else { return nil }
+        guard !result.jobID.isEmpty || !result.cards.isEmpty else { return nil }
         return result
     }
 
@@ -209,6 +209,7 @@ final class CardIdentifier: @unchecked Sendable {
             lastFailure = "photo"
             return false
         }
+        report(itemID, .sending)
         async let hosted = Self.upload(jpeg)
         async let ready = prepare()
         guard await ready, let base = publicBase else { return false }
@@ -249,6 +250,7 @@ final class CardIdentifier: @unchecked Sendable {
                 forget(jobID)
                 return false
             }
+            report(itemID, .waiting)
         } catch {
             lastFailure = "webhook unreachable"
             forget(jobID)
@@ -446,7 +448,6 @@ final class CardIdentifier: @unchecked Sendable {
             lock.unlock()
             // The return address may have changed after this result was saved.
             // A photo that is still waiting can take it.
-            guard !header.isEmpty else { return (401, nil) }
             let work = Work(itemID: UUID(), generation: 0, result: result, jobID: result.jobID, expectsList: true, unmatched: true)
             return (200, work)
         }
@@ -489,6 +490,9 @@ final class CardIdentifier: @unchecked Sendable {
         let itemID = work.itemID
         let generation = work.generation
         Task { @MainActor in
+            if !work.unmatched {
+                PhotoIDStore.shared.setIdentifyStage(itemID, .received)
+            }
             if work.unmatched {
                 await PhotoIDStore.shared.finishUnmatched(cards: result.cards, partial: result.status == "partial", error: result.error)
             } else if work.expectsList {
@@ -763,7 +767,17 @@ final class CardIdentifier: @unchecked Sendable {
     // MARK: Small helpers
 
     private static func config() -> Config? {
-        let file = supportDirectory().appendingPathComponent("card-webhook.json")
+        let shared = TrackerStore.dataDirectory().appendingPathComponent("card-webhook.json")
+        let local = supportDirectory().appendingPathComponent("card-webhook.json")
+        if let config = readConfig(shared) { return config }
+        guard let config = readConfig(local) else { return nil }
+        if !FileManager.default.fileExists(atPath: shared.path) {
+            try? FileManager.default.copyItem(at: local, to: shared)
+        }
+        return config
+    }
+
+    private static func readConfig(_ file: URL) -> Config? {
         guard let data = try? Data(contentsOf: file),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: String],
               let urlText = json["url"], let url = URL(string: urlText),
@@ -856,6 +870,12 @@ final class CardIdentifier: @unchecked Sendable {
             return url
         } catch {
             return nil
+        }
+    }
+
+    private func report(_ itemID: UUID, _ stage: IdentifyStage) {
+        Task { @MainActor in
+            PhotoIDStore.shared.setIdentifyStage(itemID, stage)
         }
     }
 

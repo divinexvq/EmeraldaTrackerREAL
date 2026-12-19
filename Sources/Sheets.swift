@@ -63,12 +63,7 @@ struct AddLotSheet: View {
             }
 
             if grade == .raw {
-                Picker("Condition", selection: $condition) {
-                    ForEach(CardCondition.allCases) { item in
-                        Text(item.shortName).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
+                ConditionChooser(value: condition) { condition = $0 }
             }
 
             Picker("Collection", selection: $collectionID) {
@@ -459,7 +454,7 @@ struct SettingsView: View {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: libraryPath)])
             }
             .buttonStyle(QuietButtonStyle())
-            Text("Research loads TCGPlayer market prices for that search only. They are not written into the library. What you paid, quantities, and sales are saved in iCloud Drive → PokemonTracker when iCloud Drive is on, so a phone on the same Apple ID can open that folder in Files. The identifier key stays on this Mac.")
+            Text("This Mac saves the collection in iCloud Drive → PokemonTracker (library.json). The identifier key is copied there as card-webhook.json so the phone can upload photos and call the same webhook. On the phone, open Settings and choose that PokemonTracker folder.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -474,7 +469,6 @@ struct SettingsView: View {
 }
 
 private struct CookiePasteSection: View {
-    @State private var collectrPaste = ""
     @State private var ebayPaste = ""
 
     var body: some View {
@@ -486,38 +480,6 @@ private struct CookiePasteSection: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
-
-            Text("Collectr cookie")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.text)
-            Text("From app.getcollectr.com, copy the value of the cookie named collectrToken.")
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.faint)
-                .fixedSize(horizontal: false, vertical: true)
-            TextEditor(text: $collectrPaste)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(Theme.text)
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .frame(height: 72)
-                .background(Theme.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.line, lineWidth: 1))
-            Button("Save Collectr cookie") {
-                let pasted = collectrPaste
-                Task {
-                    if await SessionCookies.shared.saveCollectr(pasted) {
-                        collectrPaste = ""
-                    }
-                }
-            }
-            .buttonStyle(GoldButtonStyle(enabled: !collectrPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-            .disabled(collectrPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if !SessionCookies.shared.collectrStatus.isEmpty {
-                Text(SessionCookies.shared.collectrStatus)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Theme.gold)
-            }
 
             Text("eBay cookies")
                 .font(.system(size: 12, weight: .semibold))
