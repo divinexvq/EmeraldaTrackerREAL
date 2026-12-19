@@ -255,7 +255,7 @@ final class Session {
                 .sorted { $0.count < $1.count }
             if picked.isEmpty && lastWord.count >= 4 {
                 picked = names
-                    .map { ($0, Fuzzy.distance($0.lowercased(), lastWord, limit: 2)) }
+                    .map { ($0, EditDistance.distance($0.lowercased(), lastWord, limit: 2)) }
                     .filter { $0.1 <= (lastWord.count <= 5 ? 1 : 2) }
                     .sorted { $0.1 < $1.1 }
                     .map(\.0)

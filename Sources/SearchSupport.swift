@@ -21,7 +21,7 @@ struct SearchSuggestion: Identifiable, Hashable {
     var id: String { kind.rawValue + "|" + title }
 }
 
-enum Fuzzy {
+enum EditDistance {
     /// Edit distance with an early exit once it passes `limit`.
     static func distance(_ a: String, _ b: String, limit: Int = .max) -> Int {
         let left = Array(a)

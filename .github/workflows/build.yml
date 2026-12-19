@@ -18,7 +18,11 @@ jobs:
           swiftc --version
 
       - name: Build PokemonTracker.app
-        run: zsh scripts/build-app.sh 2>&1 | tee build.log
+        shell: bash
+        run: |
+          set -o pipefail
+          zsh scripts/build-app.sh 2>&1 | tee build.log
+          test -x dist/PokemonTracker.app/Contents/MacOS/PokemonTracker
 
       - name: Zip app
         run: |
