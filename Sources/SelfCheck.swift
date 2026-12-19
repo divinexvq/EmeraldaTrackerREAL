@@ -482,6 +482,22 @@ enum SelfCheck {
             guard decodedLot.grade == nil, decodedLot.name == "Old" else {
                 return fail("An older card without a grade could not be read")
             }
+            // Sync merge: a lot arrives, is edited on another device, then deleted there.
+            let beforeSync = library.lots.count
+            var synced = decodedLot
+            synced.collectionID = library.collections.first?.id ?? synced.collectionID
+            library.applySync(SyncChange(lots: [synced]), replacingBlankStart: false)
+            var edited = synced
+            edited.quantity = 3
+            library.applySync(SyncChange(lots: [edited, edited]), replacingBlankStart: false)
+            guard library.lots.count == beforeSync + 1,
+                  library.lots.first(where: { $0.id == synced.id })?.quantity == 3 else {
+                return fail("Sync did not merge an incoming card")
+            }
+            library.applySync(SyncChange(deleted: [.lot: [synced.id]]), replacingBlankStart: false)
+            guard library.lots.count == beforeSync, !library.lots.contains(where: { $0.id == synced.id }) else {
+                return fail("Sync did not remove a deleted card")
+            }
             print("SELF_CHECK_OK value=\(library.totals.marketValue) snapshots=\(library.snapshots.count)")
             return 0
         } catch {

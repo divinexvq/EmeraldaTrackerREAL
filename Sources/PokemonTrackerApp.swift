@@ -5,12 +5,17 @@ struct PokemonTrackerApp: App {
     @State private var library: Library
     @State private var session: Session
     @State private var currency: CurrencyStore
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let library = Library()
         _library = State(initialValue: library)
         _session = State(initialValue: Session())
         _currency = State(initialValue: CurrencyStore.shared)
+        let commandLineRun = CommandLine.arguments.dropFirst().contains { $0.hasPrefix("--") }
+        if !commandLineRun {
+            SyncEngine.shared.attach(library)
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--import-ebay-cookies"),
            CommandLine.arguments.indices.contains(CommandLine.arguments.index(after: flag)) {
             let path = CommandLine.arguments[CommandLine.arguments.index(after: flag)]
@@ -58,6 +63,9 @@ struct PokemonTrackerApp: App {
     var body: some Scene {
         WindowGroup("Pokémon Tracker") {
             RootView()
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { SyncEngine.shared.syncSoon() }
+                }
                 .environment(library)
                 .environment(session)
                 .environment(currency)

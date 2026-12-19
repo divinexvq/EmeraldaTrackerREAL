@@ -1,0 +1,65 @@
+name: Deploy sync server
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, redesign-collectr]
+    paths: ["sync-server/**", ".github/workflows/deploy-sync.yml"]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+    defaults:
+      run:
+        working-directory: sync-server
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=""
+          [ -z "$CLOUDFLARE_API_TOKEN" ] && missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -z "$CLOUDFLARE_ACCOUNT_ID" ] && missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -z "$SYNC_TOKEN" ] && missing="$missing SYNC_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::warning::Add these repository secrets to deploy the sync server:$missing"
+            echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: env.SKIP != '1'
+        with:
+          node-version: 20
+
+      - name: Create the database if needed
+        if: env.SKIP != '1'
+        run: |
+          set -euo pipefail
+          find_id() {
+            npx --yes wrangler@4 d1 list --json 2>/dev/null \
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const l=JSON.parse(s||"[]");const d=l.find(x=>x.name==="emeralda-sync");process.stdout.write(d?(d.uuid||d.database_id||""):"")})'
+          }
+          ID=$(find_id || true)
+          if [ -z "$ID" ]; then
+            npx --yes wrangler@4 d1 create emeralda-sync
+            ID=$(find_id)
+          fi
+          echo "Database: $ID"
+          sed -i "s/REPLACE_WITH_D1_ID/$ID/" wrangler.toml
+          npx --yes wrangler@4 d1 execute emeralda-sync --remote --file schema.sql
+
+      - name: Deploy
+        if: env.SKIP != '1'
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 deploy | tee deploy.log
+          printf '%s' "$SYNC_TOKEN" | npx --yes wrangler@4 secret put SYNC_TOKEN
+          url=$(grep -Eo 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1 || true)
+          echo "::notice title=Sync server address::${url:-see the deploy log above}"
+          echo "### Sync server is live" >> "$GITHUB_STEP_SUMMARY"
+          echo "Address: ${url}" >> "$GITHUB_STEP_SUMMARY"
