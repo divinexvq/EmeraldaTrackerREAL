@@ -12,7 +12,7 @@ struct SidebarView: View {
         let totals = PortfolioMath.totals(lots: library.lots, sales: library.sales, quote: session.price(for:))
         VStack(alignment: .leading, spacing: 16) {
             brand
-                .padding(.top, 30)
+                .padding(.top, 4)
 
             summary(totals)
 

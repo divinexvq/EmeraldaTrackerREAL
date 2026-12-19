@@ -69,8 +69,7 @@ struct RootView: View {
             }
         }
         .animation(Motion.smooth, value: showsInventoryPreview)
-        .background(Theme.bg)
-        .ignoresSafeArea(.container, edges: .top)
+        .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .sheet(item: $session.addRequest) { request in
             AddLotSheet(

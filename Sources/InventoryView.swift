@@ -11,6 +11,14 @@ struct InventoryView: View {
     @State private var bundleIDs: Set<UUID> = []
     @State private var sellingBundle = false
     @State private var store = PriceHistoryStore.shared
+    @State private var contentWidth: CGFloat = 1200
+
+    /// Which optional columns fit. Narrow windows, or a trade or bundle panel beside the list,
+    /// drop the less important columns instead of squashing the card name off the row.
+    private var showsTrend: Bool { contentWidth >= 1010 }
+    private var showsList: Bool { contentWidth >= 1010 }
+    private var showsPaid: Bool { contentWidth >= 850 }
+    private var showsGain: Bool { contentWidth >= 720 }
 
     var body: some View {
         @Bindable var session = session
@@ -194,6 +202,11 @@ struct InventoryView: View {
                 .scrollContentBackground(.hidden)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            contentWidth = width
+        }
         .background(ScreenBackground())
         .task(id: Set(library.lots.map(\.cardID)).sorted().joined(separator: ",")) {
             let ids = library.lots.filter(PortfolioHistory.traceable).map(\.cardID)
@@ -280,14 +293,14 @@ struct InventoryView: View {
     private var columnHeader: some View {
         HStack(spacing: 12) {
             Text("Card")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text("Qty").frame(width: 48, alignment: .trailing)
-            Text("Paid").frame(width: 88, alignment: .trailing)
-            Text("Market").frame(width: 88, alignment: .trailing)
-            Text("30D").frame(width: 64, alignment: .center)
-            Text("List").frame(width: 80, alignment: .trailing)
-            Text("Value").frame(width: 96, alignment: .trailing)
-            Text("Gain").frame(width: 96, alignment: .trailing)
+                .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
+            Text("Qty").frame(width: 40, alignment: .trailing)
+            if showsPaid { Text("Paid").frame(width: 84, alignment: .trailing) }
+            Text("Market").frame(width: 84, alignment: .trailing)
+            if showsTrend { Text("30D").frame(width: 64, alignment: .center) }
+            if showsList { Text("List").frame(width: 76, alignment: .trailing) }
+            Text("Value").frame(width: 92, alignment: .trailing)
+            if showsGain { Text("Gain").frame(width: 92, alignment: .trailing) }
             Color.clear.frame(width: 84, height: 1)
         }
         .font(.system(size: 10.5, weight: .bold))
@@ -355,34 +368,53 @@ struct InventoryView: View {
                         .foregroundStyle(Theme.faint)
                         .lineLimit(1)
                 }
+                .layoutPriority(1)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
             Text("\(lot.quantity)")
                 .figure(13)
                 .foregroundStyle(Theme.text)
-                .frame(width: 48, alignment: .trailing)
-            Text(Money.usd(lot.averageCost))
-                .figure(13)
-                .foregroundStyle(Theme.muted)
-                .frame(width: 88, alignment: .trailing)
+                .frame(width: 40, alignment: .trailing)
+            if showsPaid {
+                Text(Money.usd(lot.averageCost))
+                    .figure(13)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: 84, alignment: .trailing)
+            }
             Text(market.map(Money.usd) ?? "—")
                 .figure(13)
                 .foregroundStyle(lot.priceOverride == nil ? Theme.text : Theme.gold)
-                .frame(width: 88, alignment: .trailing)
-            Sparkline(values: PortfolioHistory.sparkline(for: lot, history: store.cached(lot.cardID, .month), japanese: nil))
-                .frame(width: 64, height: 24)
-                .opacity(PortfolioHistory.traceable(lot) ? 1 : 0.3)
-            Text(listLabel(lot, market: market))
-                .figure(13, weight: lot.listPrice == nil ? .regular : .semibold)
-                .foregroundStyle(lot.listPrice == nil ? Theme.text : Theme.gold)
-                .frame(width: 80, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(width: 84, alignment: .trailing)
+            if showsTrend {
+                Sparkline(values: PortfolioHistory.sparkline(for: lot, history: store.cached(lot.cardID, .month), japanese: nil))
+                    .frame(width: 64, height: 24)
+                    .opacity(PortfolioHistory.traceable(lot) ? 1 : 0.3)
+            }
+            if showsList {
+                Text(listLabel(lot, market: market))
+                    .figure(13, weight: lot.listPrice == nil ? .regular : .semibold)
+                    .foregroundStyle(lot.listPrice == nil ? Theme.text : Theme.gold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: 76, alignment: .trailing)
+            }
             Text(Money.usd(PortfolioMath.value(lot, quote: quote)))
                 .figure(13, weight: .semibold)
                 .foregroundStyle(Theme.text)
-                .frame(width: 96, alignment: .trailing)
-            GainText(amount: PortfolioMath.gainAmount(lot, quote: quote), ratio: PortfolioMath.gainRatio(lot, quote: quote))
-                .figure(12)
-                .frame(width: 96, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(width: 92, alignment: .trailing)
+            if showsGain {
+                GainText(amount: PortfolioMath.gainAmount(lot, quote: quote), ratio: PortfolioMath.gainRatio(lot, quote: quote))
+                    .figure(12)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: 92, alignment: .trailing)
+            }
             if session.tradeOpen {
                 Text(giving ? "Giving" : "Give this")
                     .font(.system(size: 12, weight: .semibold))

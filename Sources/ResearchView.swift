@@ -217,74 +217,109 @@ struct ResearchView: View {
     }
 
     private var filterBar: some View {
-        HStack(spacing: 10) {
-            SlidingPills(
-                items: SearchOptions.Kind.allCases,
-                selection: session.searchOptions.kind,
-                title: \.title
-            ) { kind in
-                session.setSearchOptions { $0.kind = kind }
+        // Two rows when a side panel or a small window leaves too little width for one.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                filterControls
+                Spacer(minLength: 0)
+                viewToggles
             }
-            SlidingPills(
-                items: SearchOptions.Language.allCases,
-                selection: session.searchOptions.language,
-                title: \.title
-            ) { language in
-                session.setSearchOptions { $0.language = language }
-            }
-            Menu {
-                ForEach(SearchOptions.Sort.allCases) { sort in
-                    Button {
-                        SoundFX.shared.play(.select)
-                        session.setSearchOptions { $0.sort = sort }
-                    } label: {
-                        Label(sort.title, systemImage: session.searchOptions.sort == sort ? "checkmark" : sort.symbol)
-                    }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    kindPills
+                    Spacer(minLength: 0)
+                    viewToggles
                 }
-            } label: {
-                Label(session.searchOptions.sort.title, systemImage: "arrow.up.arrow.down")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color.white.opacity(0.045), in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
-
-            if let setName = session.searchOptions.setName {
-                Button {
-                    SoundFX.shared.play(.tap)
-                    session.setSearchOptions { $0.setName = nil }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.stack.3d.down.right.fill")
-                        Text(setName).lineLimit(1)
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                    }
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Theme.accentGradient, in: Capsule())
+                HStack(spacing: 10) {
+                    languagePills
+                    sortAndSet
                 }
-                .buttonStyle(TapButtonStyle(sound: nil))
-                .transition(.scale.combined(with: .opacity))
             }
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 2) {
-                viewToggle(grid: true, symbol: "square.grid.2x2")
-                viewToggle(grid: false, symbol: "list.bullet")
-            }
-            .padding(3)
-            .background(Color.white.opacity(0.045), in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
         }
         .animation(Motion.snappy, value: session.searchOptions)
+    }
+
+    @ViewBuilder
+    private var filterControls: some View {
+        kindPills
+        languagePills
+        sortAndSet
+    }
+
+    private var viewToggles: some View {
+
+        HStack(spacing: 2) {
+            viewToggle(grid: true, symbol: "square.grid.2x2")
+            viewToggle(grid: false, symbol: "list.bullet")
+        }
+        .padding(3)
+        .background(Color.white.opacity(0.045), in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+    }
+
+    private var kindPills: some View {
+        SlidingPills(
+            items: SearchOptions.Kind.allCases,
+            selection: session.searchOptions.kind,
+            title: \.title
+        ) { kind in
+            session.setSearchOptions { $0.kind = kind }
+        }
+    }
+
+    private var languagePills: some View {
+        SlidingPills(
+            items: SearchOptions.Language.allCases,
+            selection: session.searchOptions.language,
+            title: \.title
+        ) { language in
+            session.setSearchOptions { $0.language = language }
+        }
+    }
+
+    @ViewBuilder
+    private var sortAndSet: some View {
+        Menu {
+            ForEach(SearchOptions.Sort.allCases) { sort in
+                Button {
+                    SoundFX.shared.play(.select)
+                    session.setSearchOptions { $0.sort = sort }
+                } label: {
+                    Label(sort.title, systemImage: session.searchOptions.sort == sort ? "checkmark" : sort.symbol)
+                }
+            }
+        } label: {
+            Label(session.searchOptions.sort.title, systemImage: "arrow.up.arrow.down")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.text)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.white.opacity(0.045), in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 1))
+
+        if let setName = session.searchOptions.setName {
+            Button {
+                SoundFX.shared.play(.tap)
+                session.setSearchOptions { $0.setName = nil }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.stack.3d.down.right.fill")
+                    Text(setName).lineLimit(1)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Theme.accentGradient, in: Capsule())
+            }
+            .buttonStyle(TapButtonStyle(sound: nil))
+            .transition(.scale.combined(with: .opacity))
+        }
     }
 
     private func viewToggle(grid: Bool, symbol: String) -> some View {

@@ -474,20 +474,44 @@ final class Session {
         var updated = 0
         var failed = 0
         var fetched: Set<String> = []
-        for id in ids {
-            if Task.isCancelled { break }
-            do {
-                let card = try await api.card(id: id)
+        // Four requests at a time; prices land in batches so the screen redraws about once a second,
+        // not once per card.
+        let api = self.api
+        var queue = ids
+        var pending: [String: RemoteCard] = [:]
+        var lastFlush = Date()
+        func flush() {
+            guard !pending.isEmpty else { return }
+            for (id, card) in pending {
                 detailCache[id] = card
                 conditionCache[id] = nil
-                fetched.insert(id)
-                updated += 1
-            } catch {
-                failed += 1
             }
+            pending.removeAll()
             refreshLabel = "Updating \(updated + failed) of \(ids.count)"
-            try? await Task.sleep(for: .milliseconds(120))
+            lastFlush = Date()
         }
+        await withTaskGroup(of: (String, RemoteCard?).self) { group in
+            var running = 0
+            while !queue.isEmpty || running > 0 {
+                while running < 4, !Task.isCancelled, let id = queue.popLast() {
+                    running += 1
+                    group.addTask {
+                        (id, try? await api.card(id: id))
+                    }
+                }
+                guard running > 0, let (id, card) = await group.next() else { break }
+                running -= 1
+                if let card {
+                    pending[id] = card
+                    fetched.insert(id)
+                    updated += 1
+                } else {
+                    failed += 1
+                }
+                if Date().timeIntervalSince(lastFlush) > 1.0 { flush() }
+            }
+        }
+        flush()
         for id in fetched where library.lots.contains(where: { $0.cardID == id && CardCondition.resolve($0.condition) != .nearMint }) {
             conditionCache[id] = nil
             await ensureConditions(cardID: id, language: listingLanguage(cardID: id))
