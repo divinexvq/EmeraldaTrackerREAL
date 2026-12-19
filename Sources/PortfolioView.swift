@@ -352,8 +352,8 @@ struct PortfolioView: View {
         guard !missing.isEmpty else { return }
         loadingHistory = true
         await store.loadMany(missing, historyRange)
-        guard !Task.isCancelled else { return }
         loadingHistory = false
+        guard !Task.isCancelled else { return }
         withAnimation(Motion.smooth) {
             compute(range: range, historyRange: historyRange)
         }

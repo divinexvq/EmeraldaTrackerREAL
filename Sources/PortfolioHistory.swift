@@ -137,7 +137,20 @@ enum PortfolioHistory {
         if mode == .sinceAdded {
             // Drop the empty run before the first card was added.
             if let firstHeld = days.firstIndex(where: { $0.units > 0 }), firstHeld > 0 {
-                days.removeFirst(max(0, firstHeld - 1))
+                days.removeFirst(firstHeld)
+            }
+            // Everything was added today: show how today's cards moved instead of a flat dot.
+            if days.count < 3 {
+                return curve(
+                    lots: lots,
+                    range: range,
+                    mode: .marketMoves,
+                    history: history,
+                    japanese: japanese,
+                    unitValueNow: unitValueNow,
+                    snapshots: snapshots,
+                    now: now
+                )
             }
         }
         return days.count >= 2 ? days : nil
