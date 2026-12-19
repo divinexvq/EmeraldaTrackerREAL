@@ -24,6 +24,15 @@ jobs:
           zsh scripts/build-app.sh 2>&1 | tee build.log
           test -x dist/PokemonTracker.app/Contents/MacOS/PokemonTracker
 
+      - name: Self-check (search, prices, library math)
+        continue-on-error: true
+        shell: bash
+        env:
+          POKEMON_TRACKER_LIBRARY: ${{ runner.temp }}/selfcheck/library.json
+        run: |
+          mkdir -p "$RUNNER_TEMP/selfcheck"
+          perl -e 'alarm 300; exec @ARGV' dist/PokemonTracker.app/Contents/MacOS/PokemonTracker --self-check
+
       - name: Zip app
         run: |
           cd dist
