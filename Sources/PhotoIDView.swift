@@ -288,7 +288,7 @@ final class CardScanStore {
         var score = 0.0
         if let wanted = read.number, !wanted.isEmpty {
             let a = numberParts(wanted)
-            let b = numberParts(card.number)
+            let b = numberParts(card.number ?? "")
             if !a.head.isEmpty && a.head == b.head {
                 score += 12
                 if !a.total.isEmpty && a.total == b.total { score += 3 }
