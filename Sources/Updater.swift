@@ -23,6 +23,7 @@ final class Updater {
 
     private(set) var state: State = .idle
     private(set) var lastChecked: Date?
+    private(set) var installError: String?
 
     @ObservationIgnored private var stagedApp: URL?
     @ObservationIgnored private var timer: Timer?
@@ -80,31 +81,63 @@ final class Updater {
 
     /// Replaces this app with the downloaded one and opens it again.
     func installAndRelaunch() {
-        guard let staged = stagedApp else { return }
-        let target = Bundle.main.bundleURL
-        let parent = target.deletingLastPathComponent()
-        guard FileManager.default.isWritableFile(atPath: parent.path) else {
-            state = .failed("Can’t write to \(parent.path). Move the app to Applications and try again.")
+        guard let staged = stagedApp, FileManager.default.fileExists(atPath: staged.path) else {
+            installError = ("The downloaded update is gone. Use Check for Updates to fetch it again.")
             return
         }
+        let target = Bundle.main.bundleURL
+        if target.path.contains("/AppTranslocation/") {
+            installError = ("macOS is running this copy from a temporary location, so it can’t replace itself. Drag PokemonTracker into Applications, open it from there, then update.")
+            return
+        }
+        let parent = target.deletingLastPathComponent()
+        guard FileManager.default.isWritableFile(atPath: parent.path) else {
+            installError = ("Can’t write to \(parent.path). Move the app to Applications and try again.")
+            return
+        }
+        installError = nil
         state = .installing
+        let log = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/PokemonTracker-update.log")
+        let pid = ProcessInfo.processInfo.processIdentifier
         let script = """
-        while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done
+        exec >>"\(log.path)" 2>&1
+        echo "--- $(date) updating \(target.path)"
+        i=0
+        while kill -0 \(pid) 2>/dev/null && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
+        kill -9 \(pid) 2>/dev/null
         rm -rf "\(target.path).old"
-        mv "\(target.path)" "\(target.path).old" && mv "\(staged.path)" "\(target.path)" && rm -rf "\(target.path).old"
-        xattr -dr com.apple.quarantine "\(target.path)" 2>/dev/null
+        if mv "\(target.path)" "\(target.path).old" && mv "\(staged.path)" "\(target.path)"; then
+            rm -rf "\(target.path).old"
+            xattr -dr com.apple.quarantine "\(target.path)"
+            echo "installed"
+        else
+            echo "install failed, keeping the old copy"
+            [ -d "\(target.path)" ] || mv "\(target.path).old" "\(target.path)"
+        fi
         open "\(target.path)"
         """
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", script]
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
+        process.arguments = ["/bin/sh", "-c", script]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
-            state = .failed("Couldn’t start the installer: \(error.localizedDescription)")
+            installError = ("Couldn’t start the installer: \(error.localizedDescription)")
             return
         }
+        // Close any open sheets first; a sheet can stop the app from quitting.
+        for window in NSApp.windows {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        }
         NSApp.terminate(nil)
+        // If something still refuses to quit, leave anyway so the installer can finish.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            exit(0)
+        }
     }
 
     // MARK: GitHub
@@ -218,6 +251,13 @@ struct UpdateReadyPill: View {
             .transition(.scale.combined(with: .opacity))
             .onAppear {
                 withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { glow = true }
+            }
+            if let problem = updater.installError {
+                Text(problem)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             }
         } else if updater.state == .installing {
             HStack(spacing: 8) {
