@@ -411,6 +411,6 @@ struct TradeColumn: View {
               let message = library.addTrade(lines: lines, outgoing: outgoing, collectionID: destination, acquiredAt: acquiredAt, percent: percent) else { return }
         session.closeTrade()
         session.section = .inventory
-        session.showBanner(message)
+        session.showBanner(message, sound: .success)
     }
 }

@@ -778,7 +778,7 @@ struct PhoneQRSheet: View {
         }
         .padding(22)
         .frame(width: 420)
-        .background(Theme.bg)
+        .background(ScreenBackground())
         .task { await load() }
     }
 
@@ -837,7 +837,7 @@ struct PhotoIDView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.bg)
+        .background(ScreenBackground())
         .dropDestination(for: URL.self) { urls, _ in
             store.add(urls)
             return !urls.isEmpty

@@ -10,6 +10,7 @@ struct InventoryView: View {
     @State private var selectingBundle = false
     @State private var bundleIDs: Set<UUID> = []
     @State private var sellingBundle = false
+    @State private var store = PriceHistoryStore.shared
 
     var body: some View {
         @Bindable var session = session
@@ -24,11 +25,17 @@ struct InventoryView: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Inventory")
-                            .font(.system(size: 28, weight: .semibold))
+                            .font(.system(size: 30, weight: .bold, design: .rounded))
                             .foregroundStyle(Theme.text)
-                        Text("\(units) on hand · \(rows.count) \(rows.count == 1 ? "lot" : "lots")")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.muted)
+                        HStack(spacing: 6) {
+                            Text("\(units) on hand · \(rows.count) \(rows.count == 1 ? "lot" : "lots") ·")
+                                .foregroundStyle(Theme.muted)
+                            Text(Money.usd(rows.reduce(0) { $0 + PortfolioMath.value($1, quote: session.price(for: $1)) }))
+                                .foregroundStyle(Theme.text)
+                                .fontWeight(.semibold)
+                                .contentTransition(.numericText())
+                        }
+                        .font(.system(size: 13, design: .rounded))
                     }
                     Spacer()
                     if session.tradeOpen {
@@ -77,10 +84,10 @@ struct InventoryView: View {
                             .textFieldStyle(.plain)
                             .foregroundStyle(Theme.text)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Theme.surface2)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 1))
 
                     Picker("Collection", selection: $session.collectionFilter) {
                         Text("All collections").tag("all")
@@ -167,9 +174,16 @@ struct InventoryView: View {
                 columnHeader
                     .padding(.horizontal, 28)
                     .padding(.top, 16)
-                List(selection: $session.selectedLotID) {
-                    ForEach(rows) { lot in
+                List(selection: Binding(
+                    get: { session.selectedLotID },
+                    set: { id in
+                        if id != session.selectedLotID { SoundFX.shared.play(.select) }
+                        withAnimation(Motion.smooth) { session.selectedLotID = id }
+                    }
+                )) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, lot in
                         inventoryRow(lot)
+                            .appear(index, step: 0.015)
                             .tag(lot.id)
                             .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
                             .listRowSeparator(.hidden)
@@ -180,7 +194,11 @@ struct InventoryView: View {
                 .scrollContentBackground(.hidden)
             }
         }
-        .background(Theme.bg)
+        .background(ScreenBackground())
+        .task(id: Set(library.lots.map(\.cardID)).sorted().joined(separator: ",")) {
+            let ids = library.lots.filter(PortfolioHistory.traceable).map(\.cardID)
+            await store.loadMany(ids, .month, concurrency: 3)
+        }
         .task(id: library.lots.map { "\($0.id.uuidString):\($0.condition ?? "NM")" }.joined(separator: "|")) {
             let pending = Set(library.lots.compactMap { lot -> String? in
                 guard (lot.marketPrice ?? 0) <= 0 else { return nil }
@@ -266,12 +284,14 @@ struct InventoryView: View {
             Text("Qty").frame(width: 48, alignment: .trailing)
             Text("Paid").frame(width: 88, alignment: .trailing)
             Text("Market").frame(width: 88, alignment: .trailing)
-            Text("List").frame(width: 88, alignment: .trailing)
+            Text("30D").frame(width: 64, alignment: .center)
+            Text("List").frame(width: 80, alignment: .trailing)
             Text("Value").frame(width: 96, alignment: .trailing)
             Text("Gain").frame(width: 96, alignment: .trailing)
-            Color.clear.frame(width: 128, height: 1)
+            Color.clear.frame(width: 84, height: 1)
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(.system(size: 10.5, weight: .bold))
+        .tracking(0.6)
         .foregroundStyle(Theme.faint)
         .padding(.horizontal, 8)
     }
@@ -349,10 +369,13 @@ struct InventoryView: View {
                 .figure(13)
                 .foregroundStyle(lot.priceOverride == nil ? Theme.text : Theme.gold)
                 .frame(width: 88, alignment: .trailing)
+            Sparkline(values: PortfolioHistory.sparkline(for: lot, history: store.cached(lot.cardID, .month), japanese: nil))
+                .frame(width: 64, height: 24)
+                .opacity(PortfolioHistory.traceable(lot) ? 1 : 0.3)
             Text(listLabel(lot, market: market))
                 .figure(13, weight: lot.listPrice == nil ? .regular : .semibold)
                 .foregroundStyle(lot.listPrice == nil ? Theme.text : Theme.gold)
-                .frame(width: 88, alignment: .trailing)
+                .frame(width: 80, alignment: .trailing)
             Text(Money.usd(PortfolioMath.value(lot, quote: quote)))
                 .figure(13, weight: .semibold)
                 .foregroundStyle(Theme.text)
@@ -362,38 +385,31 @@ struct InventoryView: View {
                 .frame(width: 96, alignment: .trailing)
             if session.tradeOpen {
                 Text(giving ? "Giving" : "Give this")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Theme.gold)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .frame(width: 128, alignment: .trailing)
+                    .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: 84, alignment: .trailing)
             } else {
-                HStack(spacing: 10) {
-                    Button("Sell") {
-                        session.sellRequest = SellRequest(lotID: lot.id)
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Theme.gold)
-                    Button("Remove") {
-                        session.removeRequest = RemoveRequest(lotID: lot.id)
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Theme.muted)
-                    .help("Remove without selling. This does not count as a sale.")
-                }
-                .frame(width: 128, alignment: .trailing)
+                RowActions(
+                    sell: { session.sellRequest = SellRequest(lotID: lot.id) },
+                    remove: { session.removeRequest = RemoveRequest(lotID: lot.id) }
+                )
+                .frame(width: 84, alignment: .trailing)
             }
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 8)
-        .background((session.tradeOpen ? giving : (chosen || selected)) ? Theme.goldDim : Color.clear)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(session.tradeOpen && giving ? Theme.gold.opacity(0.75) : Color.clear, lineWidth: 1)
+        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill((session.tradeOpen ? giving : (chosen || selected)) ? Theme.goldDim : Color.clear)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder((session.tradeOpen ? giving : selected) ? Theme.gold.opacity(0.55) : Color.clear, lineWidth: 1)
+        )
+        .hoverHighlight(radius: 12)
         .contentShape(Rectangle())
     }
 
@@ -421,5 +437,48 @@ struct InventoryView: View {
             parts.append(condition.shortName)
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Sell and remove buttons that brighten when the row is hovered.
+private struct RowActions: View {
+    var sell: () -> Void
+    var remove: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                SoundFX.shared.play(.press)
+                sell()
+            } label: {
+                Text("Sell")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(hovering ? Theme.ink : Theme.gold)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background {
+                        if hovering {
+                            Capsule().fill(Theme.accentGradient)
+                        } else {
+                            Capsule().strokeBorder(Theme.gold.opacity(0.45), lineWidth: 1)
+                        }
+                    }
+            }
+            .buttonStyle(TapButtonStyle(sound: nil))
+            Menu {
+                Button("Sell…", action: sell)
+                Button("Remove without selling", role: .destructive, action: remove)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.muted)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 22)
+            .help("More. Remove without selling does not count as a sale.")
+        }
+        .onHover { inside in withAnimation(Motion.quick) { hovering = inside } }
     }
 }

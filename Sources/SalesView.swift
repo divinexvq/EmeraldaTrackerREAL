@@ -15,7 +15,7 @@ struct SalesView: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Sold")
-                            .font(.system(size: 28, weight: .semibold))
+                            .font(.system(size: 30, weight: .bold, design: .rounded))
                             .foregroundStyle(Theme.text)
                         Text("Every sale stays here after the card leaves inventory.")
                             .font(.system(size: 13))
@@ -100,7 +100,7 @@ struct SalesView: View {
                 .scrollContentBackground(.hidden)
             }
         }
-        .background(Theme.bg)
+        .background(ScreenBackground())
     }
 
     private var visibleSales: [SaleRecord] {

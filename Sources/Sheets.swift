@@ -233,7 +233,7 @@ struct AddLotSheet: View {
             grade: grade,
             market: grade == .raw ? playedMarket : marketInput
         ) {
-            session.showBanner(message)
+            session.showBanner(message, sound: .coin)
             dismiss()
         }
     }
@@ -322,7 +322,7 @@ struct SellSheet: View {
                             if library.lots.contains(where: { $0.id == lot.id }) == false {
                                 session.selectedLotID = nil
                             }
-                            session.showBanner(message)
+                            session.showBanner(message, sound: .sale)
                             dismiss()
                         }
                     }
@@ -382,7 +382,7 @@ struct RemoveSheet: View {
                             if !library.lots.contains(where: { $0.id == lot.id }) {
                                 session.selectedLotID = nil
                             }
-                            session.showBanner(message)
+                            session.showBanner(message, sound: .whoosh)
                             dismiss()
                         }
                     }
@@ -440,6 +440,10 @@ struct SettingsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.faint)
             }
+
+            Divider().overlay(Theme.line)
+
+            SoundSettingsSection()
 
             Divider().overlay(Theme.line)
 
@@ -512,6 +516,50 @@ private struct CookiePasteSection: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.gold)
             }
+        }
+    }
+}
+
+private struct SoundSettingsSection: View {
+    @State private var sound = SoundFX.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Sounds")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.faint)
+            Toggle("Play interface sounds", isOn: Binding(
+                get: { sound.enabled },
+                set: { sound.setEnabled($0) }
+            ))
+            .toggleStyle(.switch)
+            .tint(Theme.gold)
+            HStack(spacing: 10) {
+                Image(systemName: "speaker.fill")
+                    .foregroundStyle(Theme.faint)
+                Slider(value: Binding(
+                    get: { sound.volume },
+                    set: { sound.setVolume($0) }
+                ), in: 0...1, onEditingChanged: { editing in
+                    if !editing { sound.preview(.coin) }
+                })
+                .tint(Theme.gold)
+                Image(systemName: "speaker.wave.3.fill")
+                    .foregroundStyle(Theme.faint)
+            }
+            .disabled(!sound.enabled)
+            WrapLayout(spacing: 6) {
+                ForEach([SoundFX.Effect.select, .coin, .sale, .success, .refresh, .error], id: \.self) { effect in
+                    Button(effect.rawValue.capitalized) { sound.preview(effect) }
+                        .buttonStyle(QuietButtonStyle())
+                        .controlSize(.small)
+                }
+            }
+            .disabled(!sound.enabled)
+            Text("Short, quiet sounds for adding cards, sales, refreshes and navigation. ⇧⌘M turns them on or off.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
