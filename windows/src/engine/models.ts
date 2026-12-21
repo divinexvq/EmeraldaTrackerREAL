@@ -38,6 +38,8 @@ export interface Lot {
   listPrice?: number
   condition?: string
   grade?: string
+  /** Hosted photo URLs (eBay listing photos), shared between devices. */
+  photos?: string[]
 }
 
 export interface SaleRecord {
@@ -286,14 +288,16 @@ export const VariantName = {
 
 // MARK: Sections and options
 
-export type AppSection = 'portfolio' | 'inventory' | 'sold' | 'shows' | 'research' | 'photo'
+export type AppSection = 'portfolio' | 'inventory' | 'sold' | 'shows' | 'research' | 'photo' | 'labels' | 'listings'
 export const SECTIONS: { id: AppSection; title: string }[] = [
   { id: 'portfolio', title: 'Portfolio' },
   { id: 'inventory', title: 'Inventory' },
   { id: 'sold', title: 'Sold' },
   { id: 'shows', title: 'Shows' },
   { id: 'research', title: 'Research' },
-  { id: 'photo', title: 'Photo ID' }
+  { id: 'photo', title: 'Photo ID' },
+  { id: 'labels', title: 'Labels' },
+  { id: 'listings', title: 'eBay' }
 ]
 
 export type InventorySort = 'value' | 'gain' | 'name' | 'quantity' | 'recent'

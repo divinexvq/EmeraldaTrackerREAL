@@ -3,6 +3,7 @@ import { bridge } from '../engine/bridge'
 import { library } from '../engine/library'
 import { allocate, ListPrice, PortfolioMath, Share } from '../engine/math'
 import { bestPrice, CardCondition, conditionPrice, conditionShort, isJapanese, NEAR_MINT, priceMap, resolveGrade, SLAB_GRADES, SlabGrade, TCGPrice, VariantName, lotNumberLabel } from '../engine/models'
+import { cardIndex } from '../engine/recognizer'
 import { claude, MODELS } from '../engine/photoid'
 import { session } from '../engine/session'
 import { CURRENCIES, Money, settings } from '../engine/settings'
@@ -363,12 +364,19 @@ function SyncSection() {
 }
 
 function PhotoIDSection() {
-  useStores(claude, settings)
+  useStores(claude, settings, cardIndex)
   const [key, setKey] = useState('')
   const [status, setStatus] = useState<string>()
   const [testing, setTesting] = useState(false)
   return (
     <Section title="Photo ID">
+      <div className="form-row"><label>Offline card index</label>
+        <div className="row">
+          <span className="small muted">{cardIndex.state === 'ready' ? `${cardIndex.count.toLocaleString()} cards${cardIndex.built ? ` · built ${cardIndex.built}` : ''}` : cardIndex.state === 'loading' ? cardIndex.message : cardIndex.state === 'failed' ? cardIndex.message : 'Not loaded yet'}</span>
+          <button className="btn small" disabled={cardIndex.state === 'loading'} onClick={() => cardIndex.load(true)}>Update now</button>
+        </div>
+      </div>
+      <div className="caption">Cards are recognised on this PC first, using fingerprints of every English and Japanese card on TCGplayer (rebuilt weekly, about 12 MB). Claude is only asked when the recognizer isn’t sure, or when you press Ask Claude.</div>
       <div className="row">
         <div className="field grow"><input type="password" placeholder={claude.hasKey ? 'Key saved — paste a new one to replace it' : 'Claude API key (sk-ant-…)'} value={key} onChange={(e) => setKey(e.target.value)} /></div>
         <button className="btn small gold" disabled={!key.trim()} onClick={async () => { await claude.saveKey(key); setKey(''); setStatus('Saved, encrypted by Windows.'); sound.play('success') }}>Save</button>
@@ -380,7 +388,7 @@ function PhotoIDSection() {
         {testing && <Spinner size={12} />}
         {status && <span className="small muted">{status}</span>}
       </div>
-      <div className="caption">Each photo is sent to Claude with the card identifier skill and billed to this key by Anthropic, usually a cent or two per photo with Sonnet. Get a key at console.anthropic.com.</div>
+      <div className="caption">Photos sent to Claude go with the card identifier skill and are billed to this key by Anthropic, usually a cent or two per photo with Sonnet. Get a key at console.anthropic.com.</div>
     </Section>
   )
 }

@@ -1,4 +1,4 @@
-import { ArrowDownCircle, Camera, LineChart, Layers, Play, Receipt, RefreshCw, Search, Settings as Gear, Square, Store, Volume2, VolumeX } from 'lucide-react'
+import { ArrowDownCircle, Camera, ShoppingBag, Tag as TagIcon, LineChart, Layers, Play, Receipt, RefreshCw, Search, Settings as Gear, Square, Store, Volume2, VolumeX } from 'lucide-react'
 import { library } from '../engine/library'
 import { PortfolioMath, ShowMath } from '../engine/math'
 import { SECTIONS, AppSection } from '../engine/models'
@@ -15,7 +15,9 @@ const ICONS: Record<AppSection, typeof LineChart> = {
   sold: Receipt,
   shows: Store,
   research: Search,
-  photo: Camera
+  photo: Camera,
+  labels: TagIcon,
+  listings: ShoppingBag
 }
 
 export function Sidebar() {

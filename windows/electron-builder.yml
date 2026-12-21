@@ -8,6 +8,9 @@ files:
   - dist/**
   - dist-electron/**
   - package.json
+extraResources:
+  - from: resources/wia-bridge.ps1
+    to: wia-bridge.ps1
 extraMetadata:
   main: dist-electron/main.js
 win:

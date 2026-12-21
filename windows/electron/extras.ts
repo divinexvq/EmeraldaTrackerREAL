@@ -1,0 +1,283 @@
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, session, shell } from 'electron'
+import { spawn } from 'node:child_process'
+import { existsSync, promises as fs } from 'node:fs'
+import path from 'node:path'
+import { inflateRawSync } from 'node:zlib'
+
+// Card Identifier pieces for the Windows app: the shared card index, card pictures for checking
+// matches, the ScanJet (WIA) bridge, the label printer's COM port, card photos and eBay photo hosting.
+
+const REPO = 'divinexvq/EmeraldaTrackerREAL'
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+const dataDir = () => app.getPath('userData')
+const cardIndexDir = () => path.join(dataDir(), 'card-index')
+const photoDir = () => path.join(dataDir(), 'photos')
+const scanTemp = () => path.join(dataDir(), 'scan temp')
+
+// MARK: Card index
+
+async function download(url: string, target: string) {
+  const response = await fetch(url, { headers: { 'User-Agent': 'EmeraldaTracker' }, redirect: 'follow', signal: AbortSignal.timeout(300000) })
+  if (!response.ok) throw new Error(`The card index download answered ${response.status}.`)
+  const buffer = Buffer.from(await response.arrayBuffer())
+  await fs.mkdir(path.dirname(target), { recursive: true })
+  await fs.writeFile(`${target}.tmp`, buffer)
+  await fs.rename(`${target}.tmp`, target)
+}
+
+async function loadCardIndex(force: boolean, send: (text: string) => void) {
+  const dir = cardIndexDir()
+  const index = path.join(dir, 'card-index.bin.deflate')
+  const catalog = path.join(dir, 'card-catalog.json.deflate')
+  const info = path.join(dir, 'card-index.json')
+  let stale = force || !existsSync(index) || !existsSync(catalog)
+  if (!stale) {
+    try {
+      const stat = await fs.stat(index)
+      if (Date.now() - stat.mtimeMs > 7 * 86400_000) {
+        const remote = await fetch(`https://github.com/${REPO}/releases/download/card-index/card-index.json`, { headers: { 'User-Agent': 'EmeraldaTracker' }, signal: AbortSignal.timeout(20000) })
+        if (remote.ok) {
+          const fresh = (await remote.json()) as { built: string }
+          const local = JSON.parse(await fs.readFile(info, 'utf8').catch(() => '{}'))
+          stale = fresh.built !== local.built
+          if (!stale) await fs.utimes(index, new Date(), new Date())
+        }
+      }
+    } catch {}
+  }
+  if (stale) {
+    send('Downloading the card index (about 12 MB)…')
+    const base = `https://github.com/${REPO}/releases/download/card-index`
+    await download(`${base}/card-index.json`, info)
+    await download(`${base}/card-catalog.json.deflate`, catalog)
+    await download(`${base}/card-index.bin.deflate`, index)
+  }
+  const [indexBytes, catalogBytes, infoText] = await Promise.all([fs.readFile(index), fs.readFile(catalog), fs.readFile(info, 'utf8').catch(() => '{}')])
+  return {
+    index: new Uint8Array(inflateRawSync(indexBytes)),
+    catalog: inflateRawSync(catalogBytes).toString('utf8'),
+    info: JSON.parse(infoText)
+  }
+}
+
+// MARK: Pictures
+
+const pictureCache = new Map<string, string>()
+
+async function fetchImage(url: string): Promise<string> {
+  const hit = pictureCache.get(url)
+  if (hit) return hit
+  if (!/^https:\/\//i.test(url)) throw new Error('Only https pictures.')
+  const response = await fetch(url, { headers: { 'User-Agent': UA, Referer: 'https://www.tcgplayer.com/' }, signal: AbortSignal.timeout(20000) })
+  if (!response.ok) throw new Error(`Picture answered ${response.status}`)
+  const type = response.headers.get('content-type') ?? 'image/jpeg'
+  const data = `data:${type};base64,${Buffer.from(await response.arrayBuffer()).toString('base64')}`
+  pictureCache.set(url, data)
+  if (pictureCache.size > 400) pictureCache.delete(pictureCache.keys().next().value!)
+  return data
+}
+
+async function readImageFile(file: string): Promise<string> {
+  const ext = path.extname(file).toLowerCase()
+  const type = ext === '.png' ? 'image/png' : ext === '.bmp' ? 'image/bmp' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+  return `data:${type};base64,${(await fs.readFile(file)).toString('base64')}`
+}
+
+function safeStem(text: string) {
+  return text.replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'card'
+}
+
+async function uniquePath(dir: string, stem: string, ext: string) {
+  let candidate = path.join(dir, `${stem}${ext}`)
+  for (let k = 2; existsSync(candidate); k++) candidate = path.join(dir, `${stem} (${k})${ext}`)
+  return candidate
+}
+
+/** Keeps a picture of a card (a photo or a scan) so an eBay listing can use it later. */
+async function savePhoto(dataURL: string, stem: string): Promise<string> {
+  const match = /^data:image\/(\w+);base64,(.*)$/s.exec(dataURL)
+  if (!match) throw new Error('Not a picture.')
+  await fs.mkdir(photoDir(), { recursive: true })
+  const ext = match[1] === 'png' ? '.png' : '.jpg'
+  const file = await uniquePath(photoDir(), safeStem(stem), ext)
+  await fs.writeFile(file, Buffer.from(match[2], 'base64'))
+  return file
+}
+
+/** Saves a picture (data URL) into a folder under a card's name. */
+async function saveImageTo(dataURL: string, dir: string, stem: string): Promise<string> {
+  const match = /^data:image\/(\w+);base64,(.*)$/s.exec(dataURL)
+  if (!match) throw new Error('Not a picture.')
+  await fs.mkdir(dir, { recursive: true })
+  const file = await uniquePath(dir, safeStem(stem), match[1] === 'png' ? '.png' : '.jpg')
+  await fs.writeFile(file, Buffer.from(match[2], 'base64'))
+  return file
+}
+
+/** An exact copy of a scanned page, named after the card, like the Card Identifier saves it. */
+async function copyScan(source: string, dir: string, stem: string): Promise<string> {
+  await fs.mkdir(dir, { recursive: true })
+  const target = await uniquePath(dir, safeStem(stem), path.extname(source) || '.jpg')
+  await fs.copyFile(source, target)
+  return target
+}
+
+// MARK: ScanJet through Windows Image Acquisition (the Card Identifier's wia-bridge.ps1)
+
+function bridgePath() {
+  const packaged = path.join(process.resourcesPath ?? '', 'wia-bridge.ps1')
+  return existsSync(packaged) ? packaged : path.join(__dirname, '..', 'resources', 'wia-bridge.ps1')
+}
+
+function powershell(args: string[]) {
+  const exe = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  return spawn(existsSync(exe) ? exe : 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', bridgePath(), ...args], {
+    windowsHide: true,
+    env: { ...process.env, TEMP: scanTemp(), TMP: scanTemp() }
+  })
+}
+
+async function listScanners(): Promise<{ id: string; name: string }[]> {
+  if (process.platform !== 'win32') return []
+  await fs.mkdir(scanTemp(), { recursive: true })
+  return new Promise((resolve, reject) => {
+    const child = powershell(['-Mode', 'list'])
+    let out = ''
+    let err = ''
+    child.stdout.on('data', (d) => (out += d))
+    child.stderr.on('data', (d) => (err += d))
+    child.on('close', () => {
+      const found: { id: string; name: string }[] = []
+      let fail: string | undefined
+      for (const line of out.split(/\r?\n/)) {
+        const parts = line.split('\t')
+        if (parts[0] === 'SCANNER' && parts.length >= 3) found.push({ id: parts[1], name: parts[2] })
+        if (parts[0] === 'ERROR') fail = parts[1]
+      }
+      if (fail) reject(new Error(fail))
+      else if (!found.length && err.trim()) reject(new Error('Windows scanning failed: ' + err.trim().split(/\r?\n/).pop()))
+      else resolve(found)
+    })
+  })
+}
+
+let scanning: ReturnType<typeof powershell> | null = null
+
+async function scan(send: (channel: string, payload: unknown) => void, options: { device: string; dpi: number; duplex: boolean }) {
+  if (scanning) throw new Error('A scan is already running.')
+  await fs.mkdir(scanTemp(), { recursive: true })
+  const child = powershell(['-Mode', 'scan', '-Device', options.device, '-Dpi', String(options.dpi), '-Gray', '0', '-Duplex', options.duplex ? '1' : '0', '-Size', 'A4', '-OutDir', scanTemp()])
+  scanning = child
+  let buffer = ''
+  let pages = 0
+  let fail: string | undefined
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk
+    let at
+    while ((at = buffer.indexOf('\n')) >= 0) {
+      const parts = buffer.slice(0, at).replace(/\r$/, '').split('\t')
+      buffer = buffer.slice(at + 1)
+      if (parts[0] === 'PAGE' && parts[1] && existsSync(parts[1])) {
+        pages++
+        readImageFile(parts[1]).then((dataURL) => send('scanPage', { path: parts[1], dataURL })).catch(() => undefined)
+      } else if (parts[0] === 'ERROR') fail = parts[1]
+    }
+  })
+  return new Promise<{ pages: number; error?: string }>((resolve) => {
+    child.on('close', () => {
+      scanning = null
+      resolve({ pages, error: fail ? (pages ? `${fail} (${pages} pages were scanned before this.)` : fail) : undefined })
+    })
+  })
+}
+
+// MARK: eBay photos on catbox.moe (as the Card Identifier does)
+
+const uploadedFile = () => path.join(dataDir(), 'uploaded_photos.json')
+
+async function uploadPhoto(file: string, userhash: string): Promise<string> {
+  const stat = await fs.stat(file)
+  const key = `${path.resolve(file)}|${stat.size}|${Math.floor(stat.mtimeMs / 1000)}`
+  const done = JSON.parse(await fs.readFile(uploadedFile(), 'utf8').catch(() => '{}'))
+  if (done[key]) return done[key]
+  let image = nativeImage.createFromPath(file)
+  if (image.isEmpty()) throw new Error(`Couldn't open ${path.basename(file)}`)
+  const size = image.getSize()
+  if (Math.max(size.width, size.height) > 1600) {
+    image = size.width >= size.height ? image.resize({ width: 1600, quality: 'best' }) : image.resize({ height: 1600, quality: 'best' })
+  }
+  const jpeg = image.toJPEG(90)
+  const name = path.basename(file, path.extname(file)).replace(/[^\w.-]+/g, '_').slice(0, 60) + '.jpg'
+  let last = ''
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const form = new FormData()
+      form.append('reqtype', 'fileupload')
+      if (userhash.trim()) form.append('userhash', userhash.trim())
+      form.append('fileToUpload', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), name)
+      const response = await fetch('https://catbox.moe/user/api.php', { method: 'POST', body: form, headers: { 'User-Agent': 'EmeraldaTracker/1.0' }, signal: AbortSignal.timeout(120000) })
+      const url = (await response.text()).trim()
+      if (response.ok && url.startsWith('https://')) {
+        const fresh = JSON.parse(await fs.readFile(uploadedFile(), 'utf8').catch(() => '{}'))
+        fresh[key] = url
+        await fs.writeFile(uploadedFile(), JSON.stringify(fresh))
+        return url
+      }
+      last = `catbox said: ${url.slice(0, 120) || response.status}`
+    } catch (error: any) {
+      last = error?.message ?? String(error)
+    }
+    await new Promise((r) => setTimeout(r, 2000 + 3000 * attempt))
+  }
+  throw new Error(last || 'upload failed')
+}
+
+// MARK: Registration
+
+let chosenPort = ''
+
+export function setupDevices(win: BrowserWindow) {
+  const ses = session.defaultSession
+  ses.setPermissionCheckHandler((_wc, permission) => ['serial', 'media', 'clipboard-read', 'clipboard-sanitized-write'].includes(permission))
+  ses.setPermissionRequestHandler((_wc, permission, callback) => callback(['media', 'clipboard-read', 'clipboard-sanitized-write'].includes(permission)))
+  ses.setDevicePermissionHandler((details) => details.deviceType === 'serial')
+  ses.on('select-serial-port', (event, portList, _wc, callback) => {
+    event.preventDefault()
+    const pick = portList.find((p) => p.portName === chosenPort || p.portId === chosenPort) ?? portList.find((p) => /bluetooth/i.test(p.displayName ?? '')) ?? portList[0]
+    callback(pick ? pick.portId : '')
+  })
+  ses.on('serial-port-added', () => win.webContents.send('serialChanged'))
+  ses.on('serial-port-removed', () => win.webContents.send('serialChanged'))
+}
+
+export function registerExtras(getWindow: () => BrowserWindow | null) {
+  const send = (channel: string, payload: unknown) => getWindow()?.webContents.send(channel, payload)
+  ipcMain.handle('loadCardIndex', (_e, force: boolean) => loadCardIndex(force, (text) => send('cardIndexStatus', text)))
+  ipcMain.handle('fetchImage', (_e, url: string) => fetchImage(url))
+  ipcMain.handle('readImageFile', (_e, file: string) => readImageFile(file))
+  ipcMain.handle('savePhoto', (_e, dataURL: string, stem: string) => savePhoto(dataURL, stem))
+  ipcMain.handle('saveImageTo', (_e, dataURL: string, dir: string, stem: string) => saveImageTo(dataURL, dir, stem))
+  ipcMain.handle('copyScan', (_e, source: string, dir: string, stem: string) => copyScan(source, dir, stem))
+  ipcMain.handle('chooseFolder', async (_e, current: string) => {
+    const win = getWindow()
+    if (!win) return null
+    const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: current || app.getPath('pictures') })
+    return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('openPath', (_e, target: string) => shell.openPath(target))
+  ipcMain.handle('picturesFolder', () => path.join(app.getPath('pictures'), 'Card scans'))
+  ipcMain.handle('listScanners', () => listScanners())
+  ipcMain.handle('scan', (_e, options) => scan(send, options))
+  ipcMain.handle('stopScan', () => { scanning?.kill(); scanning = null })
+  ipcMain.handle('uploadPhoto', (_e, file: string, userhash: string) => uploadPhoto(file, userhash))
+  ipcMain.handle('fileExists', (_e, file: string) => existsSync(file))
+  ipcMain.handle('chooseSerialPort', (_e, portName: string) => { chosenPort = portName })
+  ipcMain.handle('readTextFile', async () => {
+    const win = getWindow()
+    if (!win) return null
+    const result = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Card Identifier settings or designs', extensions: ['json'] }] })
+    if (result.canceled || !result.filePaths[0]) return null
+    return fs.readFile(result.filePaths[0], 'utf8')
+  })
+}

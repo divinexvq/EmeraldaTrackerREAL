@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 const invoke = (channel: string) => (...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
@@ -26,5 +26,25 @@ contextBridge.exposeInMainWorld('api', {
   phoneStop: invoke('phoneStop'),
   onPhonePhoto: (callback: (photo: unknown) => void) => ipcRenderer.on('phonePhoto', (_event, photo) => callback(photo)),
   appInfo: invoke('appInfo'),
+  loadCardIndex: invoke('loadCardIndex'),
+  onCardIndexStatus: (callback: (text: string) => void) => ipcRenderer.on('cardIndexStatus', (_event, text) => callback(text)),
+  fetchImage: invoke('fetchImage'),
+  readImageFile: invoke('readImageFile'),
+  savePhoto: invoke('savePhoto'),
+  copyScan: invoke('copyScan'),
+  saveImageTo: invoke('saveImageTo'),
+  chooseFolder: invoke('chooseFolder'),
+  openPath: invoke('openPath'),
+  picturesFolder: invoke('picturesFolder'),
+  listScanners: invoke('listScanners'),
+  scan: invoke('scan'),
+  stopScan: invoke('stopScan'),
+  onScanPage: (callback: (page: unknown) => void) => ipcRenderer.on('scanPage', (_event, page) => callback(page)),
+  uploadPhoto: invoke('uploadPhoto'),
+  fileExists: invoke('fileExists'),
+  chooseSerialPort: invoke('chooseSerialPort'),
+  readTextFile: invoke('readTextFile'),
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
+  onSerialChanged: (callback: () => void) => ipcRenderer.on('serialChanged', () => callback()),
   onShortcut: (callback: (name: string) => void) => ipcRenderer.on('shortcut', (_event, name) => callback(name))
 })

@@ -10,12 +10,16 @@ import { sound } from '../engine/sound'
 import { plural } from '../engine/util'
 import { CardThumb, EmptyState, GainText, Menu, Modal, Sparkline, Stepper, useStores } from './common'
 import { SellBundleSheet } from './Sheets'
+import { PriceLabelSheet } from './Labels'
+import { lotFields } from '../engine/labelstore'
+import { listings } from '../engine/listings'
 
 export function Inventory() {
   useStores(library, session, settings, priceHistory)
   const [selecting, setSelecting] = useState(false)
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [sellingBundle, setSellingBundle] = useState(false)
+  const [labelLots, setLabelLots] = useState<Lot[] | null>(null)
   const [dialog, setDialog] = useState<'create' | 'rename' | 'delete' | null>(null)
   const [name, setName] = useState('')
   const [width, setWidth] = useState(1200)
@@ -88,6 +92,13 @@ export function Inventory() {
                 <span className="small muted">{chosen.size} selected</span>
                 <button className="btn small no-drag" disabled={!rows.length} onClick={() => setChosen(allSelected ? new Set([...chosen].filter((id) => !visible.has(id))) : new Set([...chosen, ...visible]))}>{allSelected ? 'Deselect' : 'Select all'}</button>
                 <button className="btn small no-drag" onClick={() => { setSelecting(false); setChosen(new Set()) }}>Cancel</button>
+                <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setLabelLots(library.lots.filter((l) => chosen.has(l.id)))}>Price labels</button>
+                <button className="btn small no-drag" disabled={!chosen.size} onClick={() => {
+                  const lots = library.lots.filter((l) => chosen.has(l.id))
+                  for (const lot of lots) listings.addLot(lot, session.price(lot))
+                  sound.play('coin')
+                  session.showBanner(`Added ${lots.length} ${plural(lots.length, 'card', 'cards')} to the eBay list.`, false, 'coin')
+                }}>List on eBay</button>
                 <button className="btn small gold no-drag" disabled={chosen.size < 2} onClick={() => setSellingBundle(true)}>Sell as bundle</button>
               </>
             ) : (
@@ -188,6 +199,8 @@ export function Inventory() {
                         {(close) => (
                           <>
                             <button onClick={() => { close(); session.set('sellLotID', lot.id) }}>Sell…</button>
+                            <button onClick={() => { close(); setLabelLots([lot]) }}>Print price label…</button>
+                            <button onClick={() => { close(); listings.addLot(lot, session.price(lot)); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}>List on eBay</button>
                             <button className="danger" onClick={() => { close(); session.set('removeLotID', lot.id) }}>Remove without selling</button>
                           </>
                         )}
@@ -237,6 +250,7 @@ export function Inventory() {
           </div>
         </Modal>
       )}
+      {labelLots && <PriceLabelSheet items={labelLots.map((l) => ({ title: `${l.name} · ${l.setName}`, fields: lotFields(l, session.price(l)), copies: 1 }))} onClose={() => setLabelLots(null)} />}
       {sellingBundle && <SellBundleSheet lotIDs={[...chosen]} onClose={() => setSellingBundle(false)} onDone={() => { setChosen(new Set()); setSelecting(false); setSellingBundle(false) }} />}
     </div>
   )

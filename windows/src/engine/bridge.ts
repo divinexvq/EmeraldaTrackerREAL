@@ -64,6 +64,26 @@ export interface Bridge {
   onPhonePhoto(callback: (photo: PhonePhoto) => void): void
   appInfo(): Promise<{ version: string; build: number; platform: string }>
   onShortcut(callback: (name: string) => void): void
+  loadCardIndex(force: boolean): Promise<{ index: Uint8Array; catalog: string; info: { built?: string; count?: number } }>
+  onCardIndexStatus(callback: (text: string) => void): void
+  fetchImage(url: string): Promise<string>
+  readImageFile(path: string): Promise<string>
+  savePhoto(dataURL: string, stem: string): Promise<string>
+  copyScan(source: string, dir: string, stem: string): Promise<string>
+  saveImageTo(dataURL: string, dir: string, stem: string): Promise<string>
+  chooseFolder(current: string): Promise<string | null>
+  openPath(path: string): Promise<string>
+  picturesFolder(): Promise<string>
+  listScanners(): Promise<{ id: string; name: string }[]>
+  scan(options: { device: string; dpi: number; duplex: boolean }): Promise<{ pages: number; error?: string }>
+  stopScan(): Promise<void>
+  onScanPage(callback: (page: { path: string; dataURL: string }) => void): void
+  uploadPhoto(path: string, userhash: string): Promise<string>
+  fileExists(path: string): Promise<boolean>
+  chooseSerialPort(portName: string): Promise<void>
+  readTextFile(): Promise<string | null>
+  pathForFile(file: File): string
+  onSerialChanged(callback: () => void): void
 }
 
 declare global {
@@ -108,7 +128,30 @@ function browserBridge(): Bridge {
     async phoneStop() {},
     onPhonePhoto() {},
     async appInfo() { return { version: 'preview', build: 0, platform: 'browser' } },
-    onShortcut() {}
+    onShortcut() {},
+    async loadCardIndex() { throw new Error('The card index needs the Windows app.') },
+    onCardIndexStatus() {},
+    async fetchImage(url) {
+      const blob = await (await fetch(url)).blob()
+      return new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.readAsDataURL(blob) })
+    },
+    async readImageFile() { throw new Error('Needs the Windows app.') },
+    async savePhoto() { return '' },
+    async copyScan() { return '' },
+    async saveImageTo() { return '' },
+    async chooseFolder() { return null },
+    async openPath() { return '' },
+    async picturesFolder() { return 'Card scans' },
+    async listScanners() { return [] },
+    async scan() { return { pages: 0, error: 'Scanning needs the Windows app.' } },
+    async stopScan() {},
+    onScanPage() {},
+    async uploadPhoto() { throw new Error('Needs the Windows app.') },
+    async fileExists() { return false },
+    async chooseSerialPort() {},
+    async readTextFile() { return null },
+    pathForFile() { return '' },
+    onSerialChanged() {}
   }
 }
 

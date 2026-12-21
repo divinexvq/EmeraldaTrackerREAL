@@ -7,6 +7,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import QRCode from 'qrcode'
+import { registerExtras, setupDevices } from './extras'
 
 declare const __BUILD_NUMBER__: number
 const BUILD = typeof __BUILD_NUMBER__ === 'number' ? __BUILD_NUMBER__ : 0
@@ -91,6 +92,7 @@ function createWindow() {
       spellcheck: false
     }
   })
+  setupDevices(window)
   window.once('ready-to-show', () => window?.show())
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) shell.openExternal(url)
@@ -109,6 +111,7 @@ function createWindow() {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
   registerIPC()
+  registerExtras(() => window)
   createWindow()
   if (app.isPackaged) setTimeout(() => checkForUpdates(false), 4000)
   setInterval(() => app.isPackaged && checkForUpdates(false), 3 * 3600_000)

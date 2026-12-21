@@ -1,9 +1,11 @@
 import { bridge } from './bridge'
 import { coreName } from './catalog'
 import { bestPrice, CardCondition, priceMap, RemoteCard, SlabGrade, VariantName, SLAB_GRADES } from './models'
+import { scanner } from './scanner'
 import { settings } from './settings'
 import { sound } from './sound'
-import { search, standardOptions } from './tcgplayer'
+import { cardByID, search, standardOptions } from './tcgplayer'
+import { CardMatch, cardIndex, cropWithBorder, findCards, groupOutlines, identifyPhoto, imageDataFromSource, imageDataToJPEG, Quad, rgbToDataURL } from './recognizer'
 import { foldTokens, newID, Observable } from './util'
 import SKILL from './skill.json'
 
@@ -199,12 +201,22 @@ export function crop(image: HTMLImageElement, box?: CardRead['bounding_box']): s
 
 // MARK: Scan store
 
-export type ScanStatus = { kind: 'queued' | 'reading' | 'matching' | 'done' } | { kind: 'failed'; message: string }
+export type ScanStatus = { kind: 'queued' | 'looking' | 'reading' | 'matching' | 'done' } | { kind: 'failed'; message: string }
 export const statusLabel = (s: ScanStatus): string => {
   if (s.kind === 'failed') return s.message
-  return { queued: 'Waiting', reading: 'Claude is reading…', matching: 'Finding on TCGplayer…', done: 'Done' }[s.kind]
+  return { queued: 'Waiting', looking: 'Recognising cards…', reading: 'Claude is reading…', matching: 'Finding on TCGplayer…', done: 'Done' }[s.kind]
 }
-export const statusBusy = (s: ScanStatus) => s.kind === 'queued' || s.kind === 'reading' || s.kind === 'matching'
+export const statusBusy = (s: ScanStatus) => s.kind === 'queued' || s.kind === 'looking' || s.kind === 'reading' || s.kind === 'matching'
+
+/** Where a scanned page goes and how its cards are saved (ScanJet). */
+export interface ScanPage {
+  seq: number
+  dir: string
+  borderMm: number
+  dpi: number
+  side: 'front' | 'back' | 'detect'
+  path: string
+}
 
 export interface ScanPhoto {
   id: string
@@ -217,6 +229,10 @@ export interface ScanPhoto {
   cardIDs: string[]
   notes?: string
   tokens: number
+  method?: 'offline' | 'claude'
+  full?: string
+  scan?: ScanPage
+  pairedWith?: string
 }
 
 export interface ScanCard {
@@ -228,6 +244,10 @@ export interface ScanCard {
   chosenID?: string
   matching: boolean
   actions: Set<string>
+  matches?: CardMatch[]
+  corners?: Quad
+  photoPaths: string[]
+  backCrop?: string
 }
 
 export const chosenCard = (card: ScanCard) => card.candidates.find((c) => c.id === card.chosenID)
@@ -322,7 +342,7 @@ class ScanStore extends Observable {
     this.changed()
   }
 
-  async addFiles(files: { name: string; dataURL: string }[]) {
+  async addFiles(files: { name: string; dataURL: string; scan?: ScanPage; path?: string }[]) {
     for (const file of files) {
       try {
         const image = await loadImage(file.dataURL)
@@ -335,7 +355,9 @@ class ScanStore extends Observable {
           height: image.naturalHeight,
           status: { kind: 'queued' },
           cardIDs: [],
-          tokens: 0
+          tokens: 0,
+          full: file.scan ? file.dataURL : undefined,
+          scan: file.scan
         }
         this.images.set(photo.id, await loadImage(photo.source))
         this.photos = [photo, ...this.photos]
@@ -347,11 +369,11 @@ class ScanStore extends Observable {
     this.pump()
   }
 
-  retry(id: string) {
+  retry(id: string, method?: 'offline' | 'claude') {
     const photo = this.photos.find((p) => p.id === id)
     if (!photo) return
     for (const cardID of photo.cardIDs) this.cards.delete(cardID)
-    this.patch(id, { cardIDs: [], notes: undefined, status: { kind: 'queued' } })
+    this.patch(id, { cardIDs: [], notes: undefined, status: { kind: 'queued' }, method })
     this.pump()
   }
 
@@ -389,7 +411,9 @@ class ScanStore extends Observable {
     while (this.running < 2) {
       const next = [...this.photos].reverse().find((p) => p.status.kind === 'queued')
       if (!next) break
-      this.patch(next.id, { status: { kind: 'reading' } })
+      // Scanned pages go one at a time, in order, so backs can be paired with the page before them.
+      if (next.scan && this.photos.some((p) => p.scan && p.id !== next.id && statusBusy(p.status) && p.status.kind !== 'queued')) break
+      this.patch(next.id, { status: { kind: next.method === 'claude' ? 'reading' : 'looking' } })
       this.running += 1
       this.identify(next.id).finally(() => {
         this.running -= 1
@@ -399,6 +423,152 @@ class ScanStore extends Observable {
   }
 
   private async identify(id: string) {
+    const photo = this.photos.find((p) => p.id === id)
+    if (!photo) return
+    if (photo.scan?.side === 'back') {
+      if (!this.pairBacks(photo)) this.patch(id, { status: { kind: 'done' }, notes: 'Card backs: there was no page of fronts before this one to pair them with.' })
+      return
+    }
+    let offlineNote: string | undefined
+    if (photo.method !== 'claude') {
+      try {
+        const kept = await this.identifyOffline(id)
+        if (kept) return
+        offlineNote = 'The offline recognizer wasn’t sure about this photo.'
+      } catch (error: any) {
+        offlineNote = `Offline recognizer: ${error?.message ?? error}`
+      }
+    }
+    if (!claude.hasKey) {
+      if (!this.photos.find((p) => p.id === id)?.cardIDs.length) {
+        this.patch(id, { status: { kind: 'failed', message: `${offlineNote ?? 'No cards recognised.'} Add a Claude API key in Settings to ask Claude about hard photos.` } })
+        sound.play('error')
+      }
+      return
+    }
+    // Claude is the backup: drop any unsure offline guesses and let Claude read the photo.
+    for (const cardID of this.photos.find((p) => p.id === id)?.cardIDs ?? []) this.cards.delete(cardID)
+    this.patch(id, { cardIDs: [], status: { kind: 'reading' }, method: 'claude' })
+    await this.identifyWithClaude(id)
+  }
+
+  /** The Card Identifier's way: find each card, fingerprint it, check it against TCGplayer's pictures.
+   *  Returns true when the results are worth keeping (at least one card it's reasonably sure of). */
+  private async identifyOffline(id: string): Promise<boolean> {
+    const photo = this.photos.find((p) => p.id === id)
+    if (!photo) return true
+    this.patch(id, { status: { kind: 'looking' }, method: 'offline' })
+    await cardIndex.load()
+    const image = await imageDataFromSource(photo.source)
+    const found = await identifyPhoto(image, { maxCards: 9 })
+    if (!this.photos.some((p) => p.id === id)) return true
+    const fronts = found.filter((f) => !f.back && f.matches.length)
+    const sure = fronts.filter((f) => f.matches[0].confidence === 'high' || f.matches[0].confidence === 'medium')
+    if (photo.scan?.side === 'detect' && !fronts.length && found.some((f) => f.back)) {
+      this.patch(id, { scan: { ...photo.scan, side: 'back' } })
+      if (this.pairBacks(this.photos.find((p) => p.id === id)!)) return true
+    }
+    if (!sure.length && (claude.hasKey || !fronts.length)) return false
+    const ids: string[] = []
+    for (const f of fronts) {
+      const m = f.matches[0]
+      const box = f.corners ? (() => {
+        const xs = f.corners!.map((p) => p[0] / image.width)
+        const ys = f.corners!.map((p) => p[1] / image.height)
+        return { x: Math.max(0, Math.min(...xs)), y: Math.max(0, Math.min(...ys)), width: Math.min(1, Math.max(...xs)) - Math.max(0, Math.min(...xs)), height: Math.min(1, Math.max(...ys)) - Math.max(0, Math.min(...ys)) }
+      })() : undefined
+      const read: CardRead = {
+        name: m.card.name, set_name: m.card.set, number: m.card.number, rarity: m.card.rarity,
+        language: m.card.jp ? 'Japanese' : 'English', confidence: m.confidence === 'alternative' ? 'low' : m.confidence,
+        bounding_box: box, notes: `Recognised offline (${m.inliers} matching points).`
+      }
+      const card: ScanCard = { id: newID(), photoID: id, read, crop: rgbToDataURL(f.view), candidates: [], matching: true, actions: new Set(), matches: f.matches, corners: f.corners, photoPaths: [] }
+      this.cards.set(card.id, card)
+      ids.push(card.id)
+    }
+    this.patch(id, { cardIDs: ids, status: { kind: 'matching' }, notes: fronts.length < found.length ? `${found.length - fronts.length} card ${found.length - fronts.length === 1 ? 'back' : 'backs'} skipped.` : undefined })
+    if (ids.length === 1 && this.selection && 'photo' in this.selection && this.selection.photo === id) this.selection = { card: ids[0] }
+    await Promise.all(ids.map((cardID) => this.matchOffline(cardID)))
+    await this.saveScanCrops(id)
+    this.patch(id, { status: { kind: 'done' } })
+    sound.play('success')
+    return true
+  }
+
+  /** TCGplayer details for the recognised card and its look-alikes (same product IDs as the index). */
+  private async matchOffline(cardID: string) {
+    const scan = this.cards.get(cardID)
+    if (!scan?.matches) return
+    const ids = scan.matches.slice(0, 6).map((m) => m.card.id)
+    const found = await Promise.all(ids.map((pid) => cardByID(pid).catch(() => undefined)))
+    const candidates = found.filter((c): c is RemoteCard => !!c)
+    if (!candidates.length) { await this.match(cardID); return }
+    this.patchCard(cardID, { candidates, chosenID: candidates[0].id, matching: false })
+  }
+
+  /** Scans: each card cut out with a border of the scanner's backing, saved under its name (Card Identifier style). */
+  private async saveScanCrops(photoID: string) {
+    const photo = this.photos.find((p) => p.id === photoID)
+    if (!photo?.scan || !photo.full) return
+    try {
+      const full = await imageDataFromSource(photo.full)
+      const source = await imageDataFromSource(photo.source)
+      const k = full.width / source.width
+      const border = Math.round((photo.scan.borderMm * photo.scan.dpi) / 25.4)
+      let seq = scanner.nextSeq
+      for (const cardID of photo.cardIDs) {
+        const card = this.cards.get(cardID)
+        if (!card?.corners) continue
+        const corners = card.corners.map(([x, y]) => [x * k, y * k]) as Quad
+        const chosen = chosenCard(card)
+        const stem = `${String(seq).padStart(3, '0')} ${chosen?.name ?? card.read.name} - ${chosen?.set.name ?? card.read.set_name ?? ''} ${card.read.number ?? ''}`.trim()
+        const path = await bridge.saveImageTo(imageDataToJPEG(cropWithBorder(full, corners, border)), photo.scan.dir, stem)
+        this.patchCard(cardID, { photoPaths: [path] })
+        seq++
+      }
+      scanner.nextSeq = Math.max(scanner.nextSeq, seq)
+    } catch (error: any) {
+      this.patch(photoID, { notes: `Couldn’t save the scans: ${error?.message ?? error}` })
+    }
+  }
+
+  /** A page of card backs: pair them, by position, with the cards on the page scanned before it. */
+  private pairBacks(photo: ScanPhoto): boolean {
+    const index = this.photos.findIndex((p) => p.id === photo.id)
+    const fronts = this.photos.slice(index + 1).find((p) => p.scan && p.scan.side !== 'back' && !p.pairedWith && p.cardIDs.length)
+    if (!fronts || !photo.full) return false
+    this.patch(photo.id, { status: { kind: 'looking' }, pairedWith: fronts.id })
+    ;(async () => {
+      const full = await imageDataFromSource(photo.full!)
+      const outlines = groupOutlines(await findCards(full, 18)).map((g) => g[0])
+      const cards = fronts.cardIDs.map((id) => this.cards.get(id)).filter((c): c is ScanCard => !!c)
+      // A back page is the front page flipped left-to-right: mirror the order within each row.
+      const mirrored = [...outlines].sort((a, b) => {
+        const ay = (a[0][1] + a[2][1]) / 2
+        const by = (b[0][1] + b[2][1]) / 2
+        const tall = Math.abs(a[3][1] - a[0][1])
+        return Math.abs(ay - by) > tall * 0.5 ? ay - by : (b[0][0] + b[2][0]) - (a[0][0] + a[2][0])
+      })
+      const border = Math.round((photo.scan!.borderMm * photo.scan!.dpi) / 25.4)
+      let saved = 0
+      for (let i = 0; i < Math.min(cards.length, mirrored.length); i++) {
+        const front = cards[i]
+        const crop = imageDataToJPEG(cropWithBorder(full, mirrored[i], border))
+        let paths = front.photoPaths
+        if (front.photoPaths[0]) {
+          const stem = front.photoPaths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '') + ' back'
+          paths = [...front.photoPaths.slice(0, 1), await bridge.saveImageTo(crop, photo.scan!.dir, stem)]
+          saved++
+        }
+        this.patchCard(front.id, { backCrop: crop, photoPaths: paths })
+      }
+      this.patch(fronts.id, { pairedWith: photo.id })
+      this.patch(photo.id, { status: { kind: 'done' }, notes: `Backs of “${fronts.name}” (${saved} saved).` })
+    })().catch((error) => this.patch(photo.id, { status: { kind: 'failed', message: error?.message ?? String(error) } }))
+    return true
+  }
+
+  private async identifyWithClaude(id: string) {
     const photo = this.photos.find((p) => p.id === id)
     if (!photo) return
     try {
@@ -412,7 +582,7 @@ class ScanStore extends Observable {
       const image = this.images.get(id)
       const ids: string[] = []
       for (const read of result.cards) {
-        const card: ScanCard = { id: newID(), photoID: id, read, crop: image ? crop(image, read.bounding_box) : undefined, candidates: [], matching: true, actions: new Set() }
+        const card: ScanCard = { id: newID(), photoID: id, read, crop: image ? crop(image, read.bounding_box) : undefined, candidates: [], matching: true, actions: new Set(), photoPaths: [] }
         this.cards.set(card.id, card)
         ids.push(card.id)
       }
@@ -425,6 +595,11 @@ class ScanStore extends Observable {
       this.patch(id, { status: { kind: 'failed', message: error?.message ?? String(error) } })
       sound.play('error')
     }
+  }
+
+  /** Asks Claude about one photo whatever the offline recognizer thought. */
+  askClaude(id: string) {
+    this.retry(id, 'claude')
   }
 
   async match(cardID: string, override?: string) {

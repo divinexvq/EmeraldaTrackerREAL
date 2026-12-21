@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeftRight, Camera, ClipboardPaste, Download, ExternalLink, ImagePlus, KeyRound, Layers, Plus, RotateCcw, Search, Smartphone, Trash2 } from 'lucide-react'
+import { ArrowLeftRight, Camera, ClipboardPaste, Download, ExternalLink, ImagePlus, KeyRound, Layers, Plus, Printer, RotateCcw, ScanLine, Search, ShoppingBag, Smartphone, Sparkles, Trash2, Video } from 'lucide-react'
 import { bridge } from '../engine/bridge'
 import { cardSubtitle, conditionShort, priceMap, VariantName } from '../engine/models'
 import { chosenCard, claude, readCondition, readIsJapanese, readSlab, readVariantKey, ScanCard, scanPrice, scans, statusBusy, statusLabel } from '../engine/photoid'
@@ -7,6 +7,11 @@ import { session } from '../engine/session'
 import { Money, settings } from '../engine/settings'
 import { sound } from '../engine/sound'
 import { CardThumb, EmptyState, Eyebrow, Modal, RemoteImage, Spinner, Tag, useStores } from './common'
+import { cardFields } from '../engine/labelstore'
+import { listings } from '../engine/listings'
+import { cardIndex } from '../engine/recognizer'
+import { CameraSheet, ScannerSheet } from './Capture'
+import { PriceLabelSheet } from './Labels'
 
 function readFile(file: File): Promise<{ name: string; dataURL: string }> {
   return new Promise((resolve, reject) => {
@@ -25,10 +30,13 @@ async function addFiles(files: FileList | File[]) {
 const confidenceColor = (c?: string) => (c === 'high' ? 'var(--up)' : c === 'low' ? 'var(--down)' : 'var(--premium)')
 
 export function PhotoID() {
-  useStores(scans, claude, session, settings)
+  useStores(scans, claude, session, settings, cardIndex)
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [phone, setPhone] = useState(false)
+  const [camera, setCamera] = useState(false)
+  const [scanning, setScanning] = useState(false)
+  useEffect(() => { cardIndex.load() }, [])
 
   useEffect(() => {
     const paste = (event: ClipboardEvent) => {
@@ -56,11 +64,13 @@ export function PhotoID() {
       <div className="row base spread wrap" style={{ padding: '44px 28px 14px', gap: 10 }}>
         <div>
           <h1 className="h1">Photo ID</h1>
-          <div className="sub">Drop, paste or send photos of your cards. Claude reads each card and the app finds it on TCGplayer.</div>
+          <div className="sub">Photos, camera or scanner. Cards are recognised on this PC against {cardIndex.count ? `${cardIndex.count.toLocaleString()} cards` : 'every card'} on TCGplayer; Claude helps with the hard ones.</div>
         </div>
         <div className="row wrap">
           {scans.photos.length > 0 && <button className="btn no-drag" onClick={async () => { if (await bridge.saveText('Photo ID.csv', scans.spreadsheet())) session.showBanner('Saved the spreadsheet.', false, 'success') }}><Download size={14} /> Export CSV</button>}
           {scans.photos.length > 0 && <button className="btn no-drag" disabled={scans.photos.every((p) => statusBusy(p.status))} onClick={() => scans.clear()}><Trash2 size={14} /> Clear</button>}
+          <button className="btn no-drag" onClick={() => setScanning(true)}><ScanLine size={14} /> Scanner</button>
+          <button className="btn no-drag" onClick={() => setCamera(true)}><Video size={14} /> Camera</button>
           <button className="btn no-drag" onClick={() => setPhone(true)}><Smartphone size={14} /> From phone</button>
           <button className="btn no-drag" onClick={async () => {
             try {
@@ -75,11 +85,18 @@ export function PhotoID() {
         </div>
       </div>
 
-      {!claude.hasKey && (
-        <div className="card row" style={{ margin: '0 28px 14px', gap: 12, borderColor: 'rgba(247,204,92,0.35)' }}>
-          <KeyRound size={18} className="premium" />
-          <div className="grow small">Photo ID sends each photo to Claude, so it needs your own Claude API key. Add it in Settings → Photo ID.</div>
-          <button className="btn small gold" onClick={() => session.set('settingsOpen', true)}>Add key</button>
+      {cardIndex.state === 'loading' && <div className="row small faint" style={{ margin: '0 28px 10px' }}><Spinner size={12} /> {cardIndex.message}</div>}
+      {cardIndex.state === 'failed' && (
+        <div className="card row" style={{ margin: '0 28px 14px', gap: 12, borderColor: 'rgba(255,107,107,0.35)' }}>
+          <div className="grow small">The offline card index couldn’t load: {cardIndex.message}{claude.hasKey ? ' Photos go to Claude for now.' : ''}</div>
+          <button className="btn small" onClick={() => cardIndex.load(true)}>Try again</button>
+        </div>
+      )}
+      {!claude.hasKey && cardIndex.state !== 'failed' && (
+        <div className="row small faint" style={{ margin: '0 28px 12px', gap: 8 }}>
+          <KeyRound size={14} className="premium" />
+          <span className="grow">Optional: add a Claude API key in Settings → Photo ID so Claude can read the cards the offline recognizer isn’t sure about.</span>
+          <button className="btn small" onClick={() => session.set('settingsOpen', true)}>Add key</button>
         </div>
       )}
 
@@ -89,8 +106,8 @@ export function PhotoID() {
             <div className="empty" style={{ padding: 0 }}>
               <div className="glyph"><Camera size={28} /></div>
               <h3>Drop card photos here</h3>
-              <p>A single card, a binder page, a table spread or a graded slab. Each card in the photo is read and matched, then you can add it to your collection, a bundle or a trade.</p>
-              <div className="row"><button className="btn gold" onClick={() => input.current?.click()}>Choose photos</button><button className="btn" onClick={() => setPhone(true)}>Send from phone</button></div>
+              <p>A single card, a few cards laid out with a little space between them, or a scanner page. Each card is recognised and matched, then you can add it to your collection, print a price label or list it on eBay.</p>
+              <div className="row"><button className="btn gold" onClick={() => input.current?.click()}>Choose photos</button><button className="btn" onClick={() => setCamera(true)}>Use the camera</button><button className="btn" onClick={() => setScanning(true)}>Scan</button></div>
             </div>
           </div>
         </div>
@@ -139,6 +156,8 @@ export function PhotoID() {
         </div>
       )}
       {phone && <PhoneSheet onClose={() => setPhone(false)} />}
+      {camera && <CameraSheet onClose={() => setCamera(false)} />}
+      {scanning && <ScannerSheet onClose={() => setScanning(false)} />}
     </div>
   )
 }
@@ -153,9 +172,10 @@ function PhotoDetail({ photoID }: { photoID: string }) {
       <div className="row spread">
         <div>
           <div style={{ font: '600 18px var(--display)' }}>{photo.name}</div>
-          <div className="small faint">{statusLabel(photo.status)}{photo.tokens ? ` · ${photo.tokens.toLocaleString()} tokens` : ''}</div>
+          <div className="small faint">{statusLabel(photo.status)}{photo.method === 'offline' ? ' · recognised on this PC' : photo.method === 'claude' ? ' · read by Claude' : ''}{photo.tokens ? ` · ${photo.tokens.toLocaleString()} tokens` : ''}</div>
         </div>
         <div className="row">
+          {photo.method === 'offline' && claude.hasKey && <button className="btn small" disabled={statusBusy(photo.status)} title="Send this photo to Claude instead" onClick={() => scans.askClaude(photo.id)}><Sparkles size={13} /> Ask Claude</button>}
           <button className="btn small" disabled={statusBusy(photo.status)} onClick={() => scans.retry(photo.id)}><RotateCcw size={13} /> Read again</button>
           <button className="btn small danger" onClick={() => scans.remove(photo.id)}><Trash2 size={13} /> Remove</button>
         </div>
@@ -183,6 +203,7 @@ function PhotoDetail({ photoID }: { photoID: string }) {
             }
             if (added) session.showBanner(`Added ${added} ${added === 1 ? 'card' : 'cards'} to the bundle.`, false, 'coin')
           }}><Layers size={13} /> Add all to bundle</button>
+          <BulkActions cards={cards} />
         </div>
       )}
     </div>
@@ -192,6 +213,7 @@ function PhotoDetail({ photoID }: { photoID: string }) {
 function ScanCardDetail({ card }: { card: ScanCard }) {
   useStores(scans, session, settings)
   const [query, setQuery] = useState('')
+  const [label, setLabel] = useState(false)
   const chosen = chosenCard(card)
   const read = card.read
   const slab = readSlab(read)
@@ -203,6 +225,8 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
     <div className="row top" style={{ gap: 20 }}>
       <div className="col" style={{ width: 220, flex: 'none', gap: 10 }}>
         {card.crop && <div><Eyebrow>In the photo</Eyebrow><img src={card.crop} style={{ width: '100%', borderRadius: 10, marginTop: 6 }} alt="" /></div>}
+        {card.backCrop && <div><Eyebrow>Back</Eyebrow><img src={card.backCrop} style={{ width: '100%', borderRadius: 10, marginTop: 6 }} alt="" /></div>}
+        {card.photoPaths[0] && <button className="btn small no-drag" onClick={() => bridge.showInFolder(card.photoPaths[0])}>Show scan in folder</button>}
         {chosen && <div><Eyebrow>TCGplayer</Eyebrow><div style={{ marginTop: 6, borderRadius: 10, overflow: 'hidden', aspectRatio: '0.716' }}><RemoteImage src={chosen.images?.large} /></div></div>}
       </div>
       <div className="col grow" style={{ gap: 14 }}>
@@ -216,6 +240,8 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
             <button className="btn gold" onClick={() => { session.beginAdd(chosen, variant, slab === 'Raw' ? condition : 'Near Mint', slab); scans.mark(card.id, 'add') }}><Plus size={14} /> {card.actions.has('add') ? 'Add again' : 'Add to collection'}</button>
             <button className="btn" onClick={() => { session.addToBundle(chosen, variant, slab !== 'Raw' ? undefined : undefined, { condition: slab === 'Raw' && condition !== 'Near Mint' ? condition : undefined, grade: slab === 'Raw' ? undefined : slab }); scans.mark(card.id, 'bundle'); sound.play('coin') }}><Layers size={14} /> {card.actions.has('bundle') ? 'In bundle' : 'Add to bundle'}</button>
             <button className="btn" onClick={() => { session.addToTrade(chosen); scans.mark(card.id, 'trade') }}><ArrowLeftRight size={14} /> Take in trade</button>
+            <button className="btn" onClick={() => setLabel(true)}><Printer size={14} /> Price label</button>
+            <button className="btn" onClick={() => { listings.addCard(chosen, { variant, condition: slab === 'Raw' ? condition : undefined, photoPaths: card.photoPaths }); scans.mark(card.id, 'ebay'); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}><ShoppingBag size={14} /> {card.actions.has('ebay') ? 'On eBay list' : 'List on eBay'}</button>
             <button className="btn" onClick={() => { session.search(chosen.name); session.selectCard(chosen); session.go('research') }}><Search size={14} /> Research</button>
             {chosen.tcgplayer?.url && <button className="btn" onClick={() => bridge.openExternal(chosen.tcgplayer!.url!)}><ExternalLink size={14} /></button>}
           </div>
@@ -235,7 +261,7 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
           <div className="field"><Search size={14} className="faint" /><input placeholder="Search TCGplayer for the right card" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && query.trim() && scans.match(card.id, query)} /></div>
         </div>
         <div className="card col" style={{ gap: 6 }}>
-          <Eyebrow>What Claude read</Eyebrow>
+          <Eyebrow>{card.matches ? 'Recognised on this PC' : 'What Claude read'}</Eyebrow>
           {[
             ['Name', read.name + (read.name_printed ? ` (${read.name_printed})` : '')],
             ['Number', read.number],
@@ -252,7 +278,29 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
           ))}
         </div>
       </div>
+      {label && chosen && <PriceLabelSheet items={[{ title: `${chosen.name} · ${chosen.set.name}`, fields: cardFields(chosen, variant) }]} onClose={() => setLabel(false)} />}
     </div>
+  )
+}
+
+function BulkActions({ cards }: { cards: ScanCard[] }) {
+  const [label, setLabel] = useState(false)
+  const chosen = cards.map((c) => ({ c, card: chosenCard(c) })).filter((x) => !!x.card)
+  if (!chosen.length) return null
+  return (
+    <>
+      <button className="btn small" onClick={() => setLabel(true)}><Printer size={13} /> Price labels</button>
+      <button className="btn small" onClick={() => {
+        for (const { c, card } of chosen) {
+          const variant = readVariantKey(c.read)
+          listings.addCard(card!, { variant, condition: readSlab(c.read) === 'Raw' ? readCondition(c.read) : undefined, photoPaths: c.photoPaths })
+          scans.mark(c.id, 'ebay')
+        }
+        sound.play('coin')
+        session.showBanner(`Added ${chosen.length} ${chosen.length === 1 ? 'card' : 'cards'} to the eBay list.`, false, 'coin')
+      }}><ShoppingBag size={13} /> List all on eBay</button>
+      {label && <PriceLabelSheet items={chosen.map(({ c, card }) => ({ title: `${card!.name} · ${card!.set.name}`, fields: cardFields(card!, readVariantKey(c.read)) }))} onClose={() => setLabel(false)} />}
+    </>
   )
 }
 

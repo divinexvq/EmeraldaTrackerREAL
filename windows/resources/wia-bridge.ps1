@@ -1,0 +1,109 @@
+﻿param([string]$Mode = 'list', [string]$Device = '', [int]$Dpi = 200, [int]$Gray = 0, [int]$Duplex = 0, [string]$Size = 'A4', [string]$OutDir = '', [int]$FullLength = 0)
+# Scans every sheet in the feeder through Windows WIA and prints PAGE<tab>path for each saved JPEG.
+# Used by ScanJet Scanner.exe and the Card Identifier.
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+function Say([string]$s) { [Console]::Out.WriteLine($s); [Console]::Out.Flush() }
+function Clean([string]$s) { return ($s -replace "[`t`r`n]", ' ') }
+function HR($err) {
+  $e = $err.Exception
+  while ($e) {
+    if ($e -is [Runtime.InteropServices.COMException]) { return $e.ErrorCode }
+    if (-not $e.InnerException) { return $e.HResult }
+    $e = $e.InnerException
+  }
+  return 0
+}
+function SetP($owner, [int]$id, $v) { try { $owner.Properties.Item("$id").Value = $v } catch {} }
+
+try {
+  $dm = New-Object -ComObject WIA.DeviceManager
+  if ($Mode -eq 'list') {
+    foreach ($d in $dm.DeviceInfos) {
+      if ($d.Type -eq 1) { Say ("SCANNER`t" + $d.DeviceID + "`t" + (Clean $d.Properties.Item('Name').Value)) }
+    }
+    exit 0
+  }
+
+  $info = $null
+  foreach ($d in $dm.DeviceInfos) { if ($d.DeviceID -eq $Device) { $info = $d } }
+  if (-not $info) { throw 'Scanner not found. Is it switched on and plugged in?' }
+  $dev = $info.Connect()
+  if ($Duplex) { SetP $dev 3088 5 } else { SetP $dev 3088 1 }
+  SetP $dev 3096 1
+  $item = $dev.Items.Item(1)
+  if ($Gray) { SetP $item 6146 2 } else { SetP $item 6146 1 }
+  SetP $item 6147 $Dpi
+  SetP $item 6148 $Dpi
+  $sizes = @{ A4 = @(8.27, 11.69); Letter = @(8.5, 11.0); Legal = @(8.5, 14.0); A5 = @(5.83, 8.27) }
+  if ($sizes.ContainsKey($Size)) {
+    # fixed page size (not auto-detect) so the feeder keeps scanning past the end of short items like cards
+    $code = 2; if ($Size -eq 'A4') { $code = 0 } elseif ($Size -eq 'Letter') { $code = 1 }
+    if ($FullLength) { foreach ($o in @($dev, $item)) {
+      SetP $o 3097 $code
+      SetP $o 3098 ([int]($sizes[$Size][0] * 1000))
+      SetP $o 3099 ([int]($sizes[$Size][1] * 1000))
+    } }
+    SetP $item 6149 0; SetP $item 6150 0
+    SetP $item 6151 ([int]($sizes[$Size][0] * $Dpi))
+    SetP $item 6152 ([int]($sizes[$Size][1] * $Dpi))
+  }
+
+  Add-Type -AssemblyName System.Drawing
+  $codec = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+  $ep = New-Object Drawing.Imaging.EncoderParameters 1
+  $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality, [long]90)
+
+  $batch = [guid]::NewGuid().ToString('N').Substring(0, 8)
+  $n = 0
+  $fmtIdx = 0
+  # drivers differ: try default format, then BMP, then JPEG
+  $fmts = @('', '{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}', '{B96B3CAE-0728-11D3-9D7B-0000F81EF32E}')
+  for ($i = 1; $i -le 500; $i++) {
+    try {
+      $img = $null
+      while ($true) {
+        try {
+          if ($fmtIdx -eq 0) { $img = $item.Transfer() } else { $img = $item.Transfer($fmts[$fmtIdx]) }
+          break
+        } catch {
+          if ((HR $_) -eq -2145320949 -and $n -eq 0 -and $fmtIdx -lt 2) { $fmtIdx++ } else { throw }
+        }
+      }
+    } catch {
+      $hr = HR $_
+      if ($hr -eq -2145320957) {
+        if ($n -eq 0) { throw 'No paper in the feeder. Load your pages face down, top edge first, and try again.' }
+        break
+      }
+      if ($n -gt 0 -and $hr -ne -2145320958) { break }
+      if ($hr -eq -2145320958) { throw 'Paper jam. Clear it and scan the remaining pages.' }
+      if ($hr -eq -2145320938) { throw 'The scanner cover is open.' }
+      if ($hr -eq -2145320954) { throw 'The scanner is busy. Close HP Scan or other scanning apps and try again.' }
+      if ($hr -eq -2145320955) { throw "The scanner isn't responding. Check the USB cable and that it's switched on." }
+      throw ('Scan failed: ' + $_.Exception.Message + ' (code 0x' + ('{0:X8}' -f $hr) + ')')
+    }
+    if ($null -eq $img) { break }
+    $raw = Join-Path $OutDir ("$batch-$i-raw." + $img.FileExtension)
+    $jpg = Join-Path $OutDir "$batch-$i.jpg"
+    if (Test-Path $raw) { Remove-Item $raw -Force }
+    $img.SaveFile($raw)
+    $src = [Drawing.Image]::FromFile($raw)
+    try {
+      $bmp = New-Object Drawing.Bitmap $src.Width, $src.Height, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)
+      $g = [Drawing.Graphics]::FromImage($bmp)
+      $g.Clear([Drawing.Color]::White)
+      $g.DrawImage($src, 0, 0, $src.Width, $src.Height)
+      $g.Dispose()
+      $bmp.Save($jpg, $codec, $ep)
+      $bmp.Dispose()
+    } finally { $src.Dispose() }
+    Remove-Item $raw -Force -ErrorAction SilentlyContinue
+    $n++
+    Say ("PAGE`t" + $jpg)
+  }
+  Say ("DONE`t$n")
+} catch {
+  Say ("ERROR`t" + (Clean $_.Exception.Message))
+  exit 1
+}

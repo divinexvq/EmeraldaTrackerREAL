@@ -583,6 +583,13 @@ export class Library extends Observable {
     this.save()
   }
 
+  setPhotos(id: string, photos: string[]) {
+    const index = this.lots.findIndex((l) => l.id === id)
+    if (index < 0 || JSON.stringify(this.lots[index].photos ?? []) === JSON.stringify(photos)) return
+    this.replaceLot(index, clean({ ...this.lots[index], photos: photos.length ? photos : undefined }))
+    this.save()
+  }
+
   updateNotes(id: string, notes: string) {
     const index = this.lots.findIndex((l) => l.id === id)
     if (index < 0 || this.lots[index].notes === notes) return

@@ -8,6 +8,8 @@ import { useStores } from './ui/common'
 import { Inspector } from './ui/Inspector'
 import { Inventory } from './ui/Inventory'
 import { BundleColumn, TradeColumn } from './ui/Panels'
+import { Labels } from './ui/Labels'
+import { Listings } from './ui/Listings'
 import { PhotoID } from './ui/PhotoID'
 import { Portfolio } from './ui/Portfolio'
 import { Research } from './ui/Research'
@@ -57,7 +59,9 @@ export function App() {
     sold: <Sales />,
     shows: <Shows />,
     research: <Research />,
-    photo: <PhotoID />
+    photo: <PhotoID />,
+    labels: <Labels />,
+    listings: <Listings />
   }[session.section]
 
   return (

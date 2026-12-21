@@ -8,6 +8,7 @@ is fingerprinted from its TCGplayer picture. Outputs, both raw-deflate compresse
 import io
 import json
 import os
+import re
 import struct
 import sys
 import time
@@ -71,7 +72,7 @@ def catalogue():
                     continue
                 cards.append({
                     "id": int(p["productId"]),
-                    "name": p.get("cleanName") or p.get("name", ""),
+                    "name": display_name(p.get("name") or p.get("cleanName") or "", ext.get("Number", "")),
                     "set": g.get("name", ""),
                     "number": ext.get("Number", ""),
                     "rarity": ext.get("Rarity", ""),
@@ -85,6 +86,16 @@ def catalogue():
     seen = set()
     unique = [c for c in cards if not (c["id"] in seen or seen.add(c["id"]))]
     return unique[:LIMIT] if LIMIT else unique
+
+
+def display_name(name, number):
+    """TCGplayer names reprints "Charizard ex - 125/197": keep "Charizard ex" (the number is its own field)."""
+    name = re.sub(r"\s+", " ", name).strip()
+    head = number.split("/")[0].strip().lstrip("0") if number else ""
+    m = re.match(r"^(.*?)\s+-\s+([A-Za-z]*\d[\w]*(?:/[\w]+)?)(\s*\(.*\))?$", name)
+    if m and head and m.group(2).split("/")[0].lstrip("0").lower() == head.lower():
+        return m.group(1) + (m.group(3) or "")
+    return name
 
 
 def picture(card):
