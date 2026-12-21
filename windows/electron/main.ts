@@ -396,31 +396,38 @@ function installUpdate() {
   const exe = path.basename(process.execPath)
   const log = path.join(app.getPath('userData'), 'update.log')
   const script = path.join(app.getPath('temp'), 'EmeraldaTracker-update.cmd')
+  // Every Windows tool is called by its full path: a different "find" earlier on the PATH (from Git or
+  // other tools) made the old script sit waiting forever.
+  const sys = '%SystemRoot%\\System32'
   const lines = [
     '@echo off',
     `echo %date% %time% installing ${path.basename(stagedInstaller)} > "${log}"`,
     'set /a tries=0',
     ':wait',
-    `tasklist /FI "IMAGENAME eq ${exe}" 2>nul | find /I "${exe}" >nul`,
+    `"${sys}\\tasklist.exe" /FI "IMAGENAME eq ${exe}" /NH 2>nul | "${sys}\\findstr.exe" /I /C:"${exe}" >nul`,
     'if errorlevel 1 goto install',
     'set /a tries+=1',
-    `if %tries% geq 20 taskkill /F /IM "${exe}" >> "${log}" 2>&1`,
+    `if %tries% geq 20 "${sys}\\taskkill.exe" /F /IM "${exe}" >> "${log}" 2>&1`,
     'if %tries% geq 25 goto install',
-    'timeout /t 1 /nobreak >nul',
+    `"${sys}\\ping.exe" -n 2 127.0.0.1 >nul`,
     'goto wait',
     ':install',
-    'timeout /t 1 /nobreak >nul',
+    `"${sys}\\ping.exe" -n 2 127.0.0.1 >nul`,
     `"${stagedInstaller}" /S >> "${log}" 2>&1`,
     `echo installer exit code %errorlevel% >> "${log}"`,
     `if exist "${process.execPath}" start "" "${process.execPath}"`,
     `del "%~f0"`
   ]
+  // A tiny VBScript starts the batch file with no window at all.
+  const vbs = path.join(app.getPath('temp'), 'EmeraldaTracker-update.vbs')
   try {
     writeFileSync(script, lines.join('\r\n') + '\r\n', 'utf8')
+    writeFileSync(vbs, `CreateObject("WScript.Shell").Run "cmd.exe /d /c """"${script}""""", 0, False\r\n`, 'utf8')
   } catch (error: any) {
     return publish({ state: 'failed', message: `Couldn’t prepare the update: ${error?.message ?? error}` })
   }
-  const child = spawn('cmd.exe', ['/d', '/c', script], { detached: true, stdio: 'ignore', windowsHide: true, cwd: app.getPath('temp') })
+  const wscript = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'wscript.exe')
+  const child = spawn(wscript, ['//B', '//Nologo', vbs], { detached: true, stdio: 'ignore', windowsHide: true, cwd: app.getPath('temp') })
   child.unref()
   setTimeout(() => {
     quitting = true
