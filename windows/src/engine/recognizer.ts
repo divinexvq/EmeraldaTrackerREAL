@@ -683,3 +683,24 @@ export function imageDataToJPEG(image: ImageData, quality = 0.92): string {
   canvas.getContext('2d')!.putImageData(image, 0, 0)
   return canvas.toDataURL('image/jpeg', quality)
 }
+
+/** On a scan the size of a card is known (63 × 88 mm). When the outline found is clearly smaller, it is an inner
+ *  frame (the blue panel on a back, a border inside the front) because the card's own edge didn't show against
+ *  the scanner lid. Grow it about its centre to a full card. Bigger outlines (sleeves, toploaders) are left alone. */
+export function fitToCardSize(quad: Quad, pxPerMm: number): Quad {
+  const W = 63 * pxPerMm
+  const H = 88 * pxPerMm
+  const [a, b, c, d] = quad
+  const w = (Math.hypot(b[0] - a[0], b[1] - a[1]) + Math.hypot(c[0] - d[0], c[1] - d[1])) / 2
+  const h = (Math.hypot(d[0] - a[0], d[1] - a[1]) + Math.hypot(c[0] - b[0], c[1] - b[1])) / 2
+  if (!w || !h || (w >= W * 0.94 && h >= H * 0.94)) return quad
+  const cx = (a[0] + b[0] + c[0] + d[0]) / 4
+  const cy = (a[1] + b[1] + c[1] + d[1]) / 4
+  // The card's own directions: along the top/bottom edges, and down the sides.
+  let ux = (b[0] - a[0] + c[0] - d[0]) / 2, uy = (b[1] - a[1] + c[1] - d[1]) / 2
+  const ul = Math.hypot(ux, uy); ux /= ul; uy /= ul
+  const vx = -uy, vy = ux
+  const nw = Math.max(w, W) / 2, nh = Math.max(h, H) / 2
+  const p = (s: number, t: number): [number, number] => [cx + ux * s * nw + vx * t * nh, cy + uy * s * nw + vy * t * nh]
+  return [p(-1, -1), p(1, -1), p(1, 1), p(-1, 1)]
+}

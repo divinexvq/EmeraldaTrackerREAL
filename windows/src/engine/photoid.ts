@@ -6,7 +6,7 @@ import { session } from './session'
 import { settings } from './settings'
 import { sound } from './sound'
 import { cardByID, search, standardOptions } from './tcgplayer'
-import { CardMatch, cardIndex, cropWithBorder, findCards, groupOutlines, identifyPhoto, imageDataFromSource, imageDataToJPEG, Quad, rgbToDataURL } from './recognizer'
+import { CardMatch, cardIndex, cropWithBorder, fitToCardSize, findCards, groupOutlines, identifyPhoto, imageDataFromSource, imageDataToJPEG, Quad, rgbToDataURL } from './recognizer'
 import { foldTokens, newID, Observable } from './util'
 import SKILL from './skill.json'
 
@@ -608,11 +608,12 @@ class ScanStore extends Observable {
       for (const cardID of photo.cardIDs) {
         const card = this.cards.get(cardID)
         if (!card?.corners) continue
-        const corners = card.corners.map(([x, y]) => [x * k, y * k]) as Quad
+        const corners = fitToCardSize(card.corners.map(([x, y]) => [x * k, y * k]) as Quad, photo.scan.dpi / 25.4)
         const chosen = chosenCard(card)
         const stem = `${String(seq).padStart(3, '0')} ${chosen?.name ?? card.read.name} - ${chosen?.set.name ?? card.read.set_name ?? ''} ${card.read.number ?? ''}`.trim()
-        const path = await bridge.saveImageTo(imageDataToJPEG(cropWithBorder(full, corners, border)), photo.scan.dir, stem)
-        this.patchCard(cardID, { photoPaths: [path] })
+        const picture = imageDataToJPEG(cropWithBorder(full, corners, border))
+        const path = await bridge.saveImageTo(picture, photo.scan.dir, stem)
+        this.patchCard(cardID, { photoPaths: [path], crop: picture, corners: corners.map(([x, y]) => [x / k, y / k]) as Quad })
         saved.push(path)
         seq++
       }
@@ -631,7 +632,7 @@ class ScanStore extends Observable {
     this.patch(photo.id, { status: { kind: 'looking' }, pairedWith: fronts.id })
     ;(async () => {
       const full = await imageDataFromSource(photo.full!)
-      const outlines = groupOutlines(await findCards(full, 18)).map((g) => g[0])
+      const outlines = groupOutlines(await findCards(full, 18)).map((g) => fitToCardSize(g[0], photo.scan!.dpi / 25.4))
       const cards = fronts.cardIDs.map((id) => this.cards.get(id)).filter((c): c is ScanCard => !!c)
       // A back page is the front page flipped left-to-right: mirror the order within each row.
       const mirrored = [...outlines].sort((a, b) => {
