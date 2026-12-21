@@ -1,0 +1,51 @@
+name: Build card index
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 16 * * 2"        # every Wednesday, 3:17 am in Melbourne
+  push:
+    branches: [main, redesign-collectr]
+    paths: ["card-index/**", ".github/workflows/card-index.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: card-index
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy pillow requests
+      - name: Fingerprint matches the test vectors
+        run: |
+          python - <<'PY'
+          import base64, json, numpy as np, fingerprint as fp
+          for v in json.load(open("vectors.json")):
+              img = np.frombuffer(base64.b64decode(v["rgb"]), np.uint8).reshape(v["h"], v["w"], 3)
+              assert fp.fingerprint(img).tobytes().hex() == v["fingerprint"], "fingerprint changed"
+          print("vectors ok")
+          PY
+      - uses: actions/cache@v4
+        with:
+          path: card-index/image-cache
+          key: card-images-${{ github.run_id }}
+          restore-keys: card-images-
+      - name: Build index
+        run: python build.py
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view card-index >/dev/null 2>&1 || gh release create card-index --title "Card index" \
+            --notes "Fingerprints of every English and Japanese Pokemon single on TCGplayer, used by Emeralda Tracker's offline card recognizer. Rebuilt weekly." \
+            --latest=false
+          gh release upload card-index out/card-index.bin.deflate out/card-catalog.json.deflate out/card-index.json --clobber
