@@ -67,6 +67,21 @@ struct InventoryView: View {
                             bundleIDs.removeAll()
                         }
                         .buttonStyle(QuietButtonStyle())
+                        Button("Price labels") {
+                            let lots = library.lots.filter { bundleIDs.contains($0.id) }
+                            LabelStore.shared.request = PriceLabelRequest(items: lots.map { lot in
+                                PriceLabelItem(title: "\(lot.name) · \(lot.setName)", fields: LabelStore.fields(lot: lot, market: PortfolioMath.unitMarket(lot, quote: session.price(for: lot))))
+                            })
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .disabled(bundleIDs.isEmpty)
+                        Button("List on eBay") {
+                            let lots = library.lots.filter { bundleIDs.contains($0.id) }
+                            for lot in lots { ListingStore.shared.add(lot: lot, market: PortfolioMath.unitMarket(lot, quote: session.price(for: lot))) }
+                            session.showBanner("Added \(lots.count) \(lots.count == 1 ? "card" : "cards") to the eBay list.", sound: .coin)
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                        .disabled(bundleIDs.isEmpty)
                         Button("Sell as bundle") { sellingBundle = true }
                             .buttonStyle(GoldButtonStyle(enabled: bundleIDs.count >= 2))
                             .disabled(bundleIDs.count < 2)
@@ -426,7 +441,14 @@ struct InventoryView: View {
             } else {
                 RowActions(
                     sell: { session.sellRequest = SellRequest(lotID: lot.id) },
-                    remove: { session.removeRequest = RemoveRequest(lotID: lot.id) }
+                    remove: { session.removeRequest = RemoveRequest(lotID: lot.id) },
+                    label: {
+                        LabelStore.shared.request = PriceLabelRequest(items: [PriceLabelItem(title: "\(lot.name) · \(lot.setName)", fields: LabelStore.fields(lot: lot, market: PortfolioMath.unitMarket(lot, quote: session.price(for: lot))), copies: lot.quantity)])
+                    },
+                    list: {
+                        ListingStore.shared.add(lot: lot, market: PortfolioMath.unitMarket(lot, quote: session.price(for: lot)))
+                        session.showBanner("Added \(lot.name) to the eBay list.", sound: .coin)
+                    }
                 )
                 .frame(width: 84, alignment: .trailing)
             }
@@ -476,6 +498,8 @@ struct InventoryView: View {
 private struct RowActions: View {
     var sell: () -> Void
     var remove: () -> Void
+    var label: () -> Void = {}
+    var list: () -> Void = {}
     @State private var hovering = false
 
     var body: some View {
@@ -500,6 +524,8 @@ private struct RowActions: View {
             .buttonStyle(TapButtonStyle(sound: nil))
             Menu {
                 Button("Sell…", action: sell)
+                Button("Print price label…", action: label)
+                Button("List on eBay", action: list)
                 Button("Remove without selling", role: .destructive, action: remove)
             } label: {
                 Image(systemName: "ellipsis")
