@@ -27,7 +27,11 @@ swiftc \
   -framework CoreImage \
   -framework CoreML \
   -framework Accelerate \
-  -framework AVFoundation
+  -framework AVFoundation \
+  -framework CoreBluetooth \
+  -framework ImageCaptureCore \
+  -framework CoreText \
+  -framework UniformTypeIdentifiers
 
 cp "$ROOT/packaging/Info.plist" "$APP/Contents/Info.plist"
 if [[ -n "${BUILD_NUMBER:-}" ]]; then
@@ -39,6 +43,7 @@ cp "$ROOT/packaging/EmeraldaEmporium.png" "$RES/EmeraldaEmporium.png"
 cp "$ROOT"/packaging/PSA*Slab.png "$RES/"
 cp "$ROOT/packaging/FirstEditionStamp.png" "$RES/FirstEditionStamp.png"
 cp "$ROOT/packaging/PokemonNames.json" "$RES/PokemonNames.json"
+cp "$ROOT/card-index/vectors.json" "$RES/FingerprintVectors.json"
 
 ICONSET="$ROOT/dist/AppIcon.iconset"
 rm -rf "$ICONSET"

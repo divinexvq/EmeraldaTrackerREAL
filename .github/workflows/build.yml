@@ -40,6 +40,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/selfcheck"
           perl -e 'alarm 300; exec @ARGV' dist/PokemonTracker.app/Contents/MacOS/PokemonTracker --self-check
 
+      - name: Card recognizer check (test photos against the real index)
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/cards"
+          cp card-index/testdata/*.jpg "$RUNNER_TEMP/cards/"
+          for f in card-index.bin.deflate card-catalog.json.deflate; do
+            curl -sSfL -o "$RUNNER_TEMP/cards/$f" "https://github.com/${{ github.repository }}/releases/download/card-index/$f"
+          done
+          perl -e 'alarm 400; exec @ARGV' dist/PokemonTracker.app/Contents/MacOS/PokemonTracker --card-check "$RUNNER_TEMP/cards"
+
       - name: Zip app
         run: |
           cd dist

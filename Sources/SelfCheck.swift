@@ -6,6 +6,9 @@ enum SelfCheck {
         if let reason = photoIDCheck() {
             return fail(reason)
         }
+        if let reason = CardToolsCheck.offline() {
+            return fail(reason)
+        }
         let jsonPaste = BrowserCookies.pairs(from: "{\"token\":\"abc\",\"username\":\"me\"}", defaultName: "sessionToken")
         let ebayPaste = BrowserCookies.pairs(from: "cookie: ebay=ab=c; nonsession=two; Path=/; Secure\npriority\nu=0, i\nreferer\nhttps://www.ebay.com.au/sch/i.html", defaultName: nil)
         guard jsonPaste.count == 1,

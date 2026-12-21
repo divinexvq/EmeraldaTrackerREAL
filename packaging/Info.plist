@@ -26,6 +26,10 @@
 	<string>14.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.finance</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Emeralda Tracker connects to your Bluetooth label printer to print price labels.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Photo ID uses the camera to recognise cards.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

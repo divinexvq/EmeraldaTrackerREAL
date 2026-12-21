@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -8,6 +9,7 @@ import UniformTypeIdentifiers
 struct ScanPhoto: Identifiable {
     enum Status: Equatable {
         case queued
+        case looking
         case reading
         case matching
         case done
@@ -16,6 +18,7 @@ struct ScanPhoto: Identifiable {
         var label: String {
             switch self {
             case .queued: "Waiting"
+            case .looking: "Recognising cards…"
             case .reading: "Claude is reading…"
             case .matching: "Finding on TCGplayer…"
             case .done: "Done"
@@ -23,7 +26,18 @@ struct ScanPhoto: Identifiable {
             }
         }
 
-        var busy: Bool { self == .queued || self == .reading || self == .matching }
+        var busy: Bool { self == .queued || self == .looking || self == .reading || self == .matching }
+    }
+
+    enum Method { case offline, claude }
+
+    /// A scanned page: where its cards are saved, and whether it holds fronts or backs.
+    struct ScanPage {
+        enum Side { case front, back, detect }
+        var folder: URL
+        var borderMM: Double
+        var dpi: Double
+        var side: Side
     }
 
     let id = UUID()
@@ -36,6 +50,9 @@ struct ScanPhoto: Identifiable {
     var notes: String?
     var tokens = 0
     var addedAt = Date()
+    var method: Method?
+    var scan: ScanPage?
+    var pairedWith: UUID?
 }
 
 struct ScanCard: Identifiable {
@@ -47,6 +64,10 @@ struct ScanCard: Identifiable {
     var chosenID: String?
     var matching = true
     var actions: Set<String> = []
+    var matches: [CardRecognizer.Match]?
+    var corners: CardQuad?
+    var photoPaths: [String] = []
+    var backCrop: NSImage?
 
     var chosen: RemoteCard? {
         guard let chosenID else { return nil }
@@ -102,7 +123,7 @@ final class CardScanStore {
 
     // MARK: Adding photos
 
-    func add(_ urls: [URL]) {
+    func add(_ urls: [URL], scan: ScanPhoto.ScanPage? = nil) {
         let images = urls.filter { url in
             let type = UTType(filenameExtension: url.pathExtension.lowercased())
             return type?.conforms(to: .image) ?? false
@@ -110,6 +131,7 @@ final class CardScanStore {
         guard !images.isEmpty else { return }
         for url in images {
             var photo = ScanPhoto(url: url, name: url.deletingPathExtension().lastPathComponent)
+            photo.scan = scan
             if let thumb = ClaudeCardID.loadImage(url, maxPixel: 240) {
                 photo.preview = NSImage(cgImage: thumb, size: NSSize(width: thumb.width, height: thumb.height))
             }
@@ -141,14 +163,18 @@ final class CardScanStore {
         return folder
     }()
 
-    func retry(_ photoID: UUID) {
+    func retry(_ photoID: UUID, method: ScanPhoto.Method? = nil) {
         guard let index = photos.firstIndex(where: { $0.id == photoID }) else { return }
         for id in photos[index].cardIDs { cards[id] = nil }
         photos[index].cardIDs = []
         photos[index].notes = nil
+        photos[index].method = method
         photos[index].status = .queued
         pump()
     }
+
+    /// Sends one photo to Claude whatever the offline recognizer thought.
+    func askClaude(_ photoID: UUID) { retry(photoID, method: .claude) }
 
     func remove(_ photoID: UUID) {
         guard let index = photos.firstIndex(where: { $0.id == photoID }) else { return }
@@ -170,8 +196,10 @@ final class CardScanStore {
 
     private func pump() {
         while running < concurrency, let index = photos.lastIndex(where: { $0.status == .queued }) {
+            // Scanned pages go one at a time, in order, so backs can be paired with the page before them.
+            if photos[index].scan != nil, photos.contains(where: { $0.scan != nil && $0.id != photos[index].id && $0.status.busy && $0.status != .queued }) { break }
             let id = photos[index].id
-            photos[index].status = .reading
+            photos[index].status = photos[index].method == .claude ? .reading : .looking
             running += 1
             Task {
                 await identify(id)
@@ -182,6 +210,167 @@ final class CardScanStore {
     }
 
     private func identify(_ photoID: UUID) async {
+        guard let photo = photos.first(where: { $0.id == photoID }) else { return }
+        if photo.scan?.side == .back {
+            if !(await pairBacks(photoID)) { finish(photoID, note: "Card backs: there was no page of fronts before this one to pair them with.") }
+            return
+        }
+        var offlineNote: String?
+        if photo.method != .claude {
+            if await identifyOffline(photoID) { return }
+            offlineNote = CardIndexStore.shared.state == .failed ? "Offline recognizer: \(CardIndexStore.shared.message)" : "The offline recognizer wasn’t sure about this photo."
+        }
+        guard ClaudeCardID.shared.hasKey else {
+            if let index = photos.firstIndex(where: { $0.id == photoID }), photos[index].cardIDs.isEmpty {
+                photos[index].status = .failed("\(offlineNote ?? "No cards recognised.") Add a Claude API key in Settings to ask Claude about hard photos.")
+                SoundFX.shared.play(.error)
+            }
+            return
+        }
+        if let index = photos.firstIndex(where: { $0.id == photoID }) {
+            for id in photos[index].cardIDs { cards[id] = nil }
+            photos[index].cardIDs = []
+            photos[index].method = .claude
+            photos[index].status = .reading
+        }
+        await identifyWithClaude(photoID)
+    }
+
+    private func finish(_ photoID: UUID, note: String? = nil) {
+        guard let index = photos.firstIndex(where: { $0.id == photoID }) else { return }
+        if let note { photos[index].notes = note }
+        photos[index].status = .done
+    }
+
+    // MARK: Offline (the Card Identifier's way)
+
+    /// Finds each card, fingerprints it and checks it against TCGplayer's pictures.
+    /// Returns true when the results are worth keeping (at least one card it's reasonably sure of).
+    private func identifyOffline(_ photoID: UUID) async -> Bool {
+        guard let photo = photos.first(where: { $0.id == photoID }) else { return true }
+        let store = CardIndexStore.shared
+        await store.load()
+        guard let data = store.data, let index = photos.firstIndex(where: { $0.id == photoID }) else { return false }
+        photos[index].status = .looking
+        photos[index].method = .offline
+        let url = photo.url
+        let result: (CGImage, [CardRecognizer.FoundCard])? = await Task.detached(priority: .userInitiated) {
+            guard let image = ClaudeCardID.loadImage(url, maxPixel: 2000) else { return nil }
+            return (image, await CardRecognizer.identify(photo: image, index: data))
+        }.value
+        guard let (image, found) = result, let i = photos.firstIndex(where: { $0.id == photoID }) else { return false }
+        photos[i].full = image
+        let fronts = found.filter { !$0.isBack && !$0.matches.isEmpty }
+        let sure = fronts.filter { $0.matches[0].confidence == .high || $0.matches[0].confidence == .medium }
+        if photo.scan?.side == .detect, fronts.isEmpty, found.contains(where: \.isBack) {
+            photos[i].scan?.side = .back
+            if await pairBacks(photoID) { return true }
+        }
+        if sure.isEmpty && (ClaudeCardID.shared.hasKey || fronts.isEmpty) { return false }
+        var ids: [UUID] = []
+        let w = Double(image.width), h = Double(image.height)
+        for f in fronts {
+            let m = f.matches[0]
+            let box = f.corners.map { q -> CardRead.Box in
+                let xs = q.map { Double($0.x) / w }, ys = q.map { Double($0.y) / h }
+                return CardRead.Box(x: max(0, xs.min()!), y: max(0, ys.min()!), width: min(1, xs.max()!) - max(0, xs.min()!), height: min(1, ys.max()!) - max(0, ys.min()!))
+            }
+            let read = CardRead(name: m.card.name, language: m.card.japanese ? "Japanese" : "English", setName: m.card.set, number: m.card.number, rarity: m.card.rarity,
+                                confidence: m.confidence == .alternative ? "low" : m.confidence.rawValue, box: box,
+                                notes: "Recognised offline\(m.featureDistance.map { String(format: " (picture distance %.2f)", $0) } ?? "").")
+            var card = ScanCard(photoID: photoID, read: read, crop: f.view.cgImage().map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) })
+            card.matches = f.matches
+            card.corners = f.corners
+            cards[card.id] = card
+            ids.append(card.id)
+        }
+        photos[i].cardIDs = ids
+        photos[i].status = .matching
+        let skipped = found.count - fronts.count
+        if skipped > 0 { photos[i].notes = "\(skipped) card \(skipped == 1 ? "back" : "backs") skipped." }
+        if ids.count == 1, selection == .photo(photoID) { selection = .card(ids[0]) }
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids { group.addTask { @MainActor in await self.matchOffline(id) } }
+        }
+        await saveScanCrops(photoID)
+        finish(photoID)
+        SoundFX.shared.play(.success)
+        return true
+    }
+
+    /// TCGplayer details for the recognised card and its look-alikes (the index uses the same product IDs).
+    private func matchOffline(_ cardID: UUID) async {
+        guard let matches = cards[cardID]?.matches else { return }
+        var found: [RemoteCard] = []
+        await withTaskGroup(of: (Int, RemoteCard?).self) { group in
+            for (i, m) in matches.prefix(6).enumerated() {
+                group.addTask { (i, try? await PokemonAPI().card(id: m.card.id)) }
+            }
+            var got: [(Int, RemoteCard)] = []
+            for await (i, card) in group { if let card { got.append((i, card)) } }
+            found = got.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        guard cards[cardID] != nil else { return }
+        if found.isEmpty { await match(cardID); return }
+        cards[cardID]?.candidates = found
+        cards[cardID]?.chosenID = found[0].id
+        cards[cardID]?.matching = false
+        ImageCache.shared.prefetch(found.prefix(4).compactMap { URL(string: $0.images?.large ?? "") })
+    }
+
+    /// Scans: each card cut out with a border of the scanner's backing and saved under its name.
+    private func saveScanCrops(_ photoID: UUID) async {
+        guard let photo = photos.first(where: { $0.id == photoID }), let scan = photo.scan,
+              let source = CGImageSourceCreateWithURL(photo.url as CFURL, nil), let full = CGImageSourceCreateImageAtIndex(source, 0, nil), let shown = photo.full else { return }
+        let k = Double(full.width) / Double(shown.width)
+        let border = scan.borderMM * scan.dpi / 25.4
+        for id in photo.cardIDs {
+            guard let card = cards[id], let q = card.corners else { continue }
+            let pts = q.map { CGPoint(x: Double($0.x) * k, y: Double($0.y) * k) }
+            let chosen = card.chosen
+            let seq = ScannerStore.shared.takeNumber()
+            let stem = "\(String(format: "%03d", seq)) \(chosen?.name ?? card.read.name) - \(chosen?.set.name ?? card.read.setName ?? "") \(card.read.number ?? "")"
+            if let path = ScanCrop.save(full, corners: pts, border: border, folder: scan.folder, stem: stem) {
+                cards[id]?.photoPaths = [path]
+            }
+        }
+    }
+
+    /// A page of card backs: pair them, by position, with the cards on the page scanned before it.
+    private func pairBacks(_ photoID: UUID) async -> Bool {
+        guard let index = photos.firstIndex(where: { $0.id == photoID }), let scan = photos[index].scan else { return false }
+        guard let fronts = photos[(index + 1)...].first(where: { $0.scan != nil && $0.scan?.side != .back && $0.pairedWith == nil && !$0.cardIDs.isEmpty }) else { return false }
+        photos[index].status = .looking
+        photos[index].pairedWith = fronts.id
+        let url = photos[index].url
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let full = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+        let outlines = CardRecognizer.group(CardRecognizer.findCards(in: full, maximum: 18)).map { $0[0] }
+        // The back page is the front page turned over: mirror the order within each row.
+        let mirrored = outlines.sorted { a, b in
+            let ca = CardRecognizer.centre(a), cb = CardRecognizer.centre(b)
+            let tall = abs(a[3].y - a[0].y)
+            return abs(ca.y - cb.y) > tall * 0.5 ? ca.y < cb.y : ca.x > cb.x
+        }
+        let border = scan.borderMM * scan.dpi / 25.4
+        var saved = 0
+        for (i, id) in fronts.cardIDs.enumerated() where i < mirrored.count {
+            guard let front = cards[id] else { continue }
+            if let crop = ScanCrop.crop(full, corners: mirrored[i], border: border) {
+                cards[id]?.backCrop = NSImage(cgImage: crop, size: NSSize(width: crop.width, height: crop.height))
+                if let first = front.photoPaths.first {
+                    let stem = ((first as NSString).lastPathComponent as NSString).deletingPathExtension + " back"
+                    if let path = ScanCrop.write(crop, folder: scan.folder, stem: stem) { cards[id]?.photoPaths = [first, path]; saved += 1 }
+                }
+            }
+        }
+        if let f = photos.firstIndex(where: { $0.id == fronts.id }) { photos[f].pairedWith = photoID }
+        finish(photoID, note: "Backs of “\(fronts.name)” (\(saved) saved).")
+        return true
+    }
+
+    // MARK: Claude
+
+    private func identifyWithClaude(_ photoID: UUID) async {
         guard let photo = photos.first(where: { $0.id == photoID }) else { return }
         do {
             let url = photo.url
@@ -202,6 +391,7 @@ final class CardScanStore {
             for read in result.cards {
                 let crop = ClaudeCardID.crop(image, box: read.box).map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
                 let card = ScanCard(photoID: photoID, read: read, crop: crop)
+
                 cards[card.id] = card
                 ids.append(card.id)
             }

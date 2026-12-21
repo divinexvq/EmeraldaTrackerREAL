@@ -47,6 +47,12 @@ struct PokemonTrackerApp: App {
                 exit(await PhotoIDCommand.run(paths: paths))
             }
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--card-check") {
+            let rest = Array(CommandLine.arguments[CommandLine.arguments.index(after: flag)...])
+            Task { @MainActor in
+                exit(await CardToolsCheck.recognize(folder: rest.first ?? "."))
+            }
+        }
         if CommandLine.arguments.contains("--phone-photo-check") {
             Task { @MainActor in
                 exit(await PhonePhotoServer.check())
