@@ -95,7 +95,7 @@ final class ScannerStore: NSObject, ICDeviceBrowserDelegate, ICScannerDeviceDele
         guard browser == nil else { return }
         let b = ICDeviceBrowser()
         b.delegate = self
-        b.browsedDeviceTypeMask = ICDeviceTypeMask(rawValue: ICDeviceTypeMask.scanner.rawValue | ICDeviceLocationTypeMask.local.rawValue | ICDeviceLocationTypeMask.shared.rawValue | ICDeviceLocationTypeMask.bonjour.rawValue)
+        b.browsedDeviceTypeMask = ICDeviceTypeMask(rawValue: ICDeviceTypeMask.scanner.rawValue | ICDeviceLocationTypeMask.local.rawValue | ICDeviceLocationTypeMask.shared.rawValue | ICDeviceLocationTypeMask.bonjour.rawValue)!
         browser = b
         b.start()
         message = "Looking for scanners…"
