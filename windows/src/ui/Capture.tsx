@@ -140,7 +140,7 @@ export function ScannerSheet({ onClose }: { onClose: () => void }) {
   return (
     <Modal onClose={onClose}>
       <h2>Scanner</h2>
-      <div className="caption">Scans every sheet in the feeder (or the glass) through Windows. Each card on a page is recognised, cut out with a {s.borderMm} mm border and saved under its name, ready for eBay listing photos.</div>
+      <div className="caption">Scans every sheet in the feeder (or the glass) through Windows. Each page is recognised and saved under the card’s name with your crop (Crop in Photo ID) and nothing else, ready for eBay listing photos.</div>
       <div className="form-row"><span>Scanner</span>
         <div className="row">
           {scanner.listing ? <Spinner size={13} /> : scanner.devices.length ? <Select value={s.device} onChange={(v) => scanner.set({ device: v })} options={scanner.devices.map((d) => ({ id: d.id, title: d.name }))} /> : <span className="small faint">None found</span>}
@@ -150,9 +150,6 @@ export function ScannerSheet({ onClose }: { onClose: () => void }) {
       <div className="form-row"><span>Resolution</span><Select value={String(s.dpi)} onChange={(v) => scanner.set({ dpi: Number(v) })} options={[{ id: '200', title: '200 dpi' }, { id: '300', title: '300 dpi' }, { id: '600', title: '600 dpi' }]} /></div>
       <div className="form-row"><span>Sides</span><Select value={s.sides} onChange={(v) => scanner.set({ sides: v })} options={SIDES} style={{ maxWidth: 300 }} /></div>
       <div className="form-row"><span>Both sides in one pass (duplex feeder)</span><Toggle on={s.duplex} onChange={(v) => scanner.set({ duplex: v, sides: v ? 'alternate' : s.sides })} /></div>
-      <div className="form-row"><span>Border around each card</span>
-        <Select value={String(s.borderMm)} onChange={(v) => scanner.set({ borderMm: Number(v) })} options={['0', '1', '2', '3', '5', '8'].map((v) => ({ id: v, title: `${v} mm` }))} />
-      </div>
       <div className="form-row"><span>Save scans in</span>
         <div className="row" style={{ minWidth: 0 }}>
           <span className="small faint ellipsis" style={{ maxWidth: 240 }} title={s.dir}>{s.dir || '—'}</span>

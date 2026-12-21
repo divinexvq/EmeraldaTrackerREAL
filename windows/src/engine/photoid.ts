@@ -6,7 +6,7 @@ import { session } from './session'
 import { settings } from './settings'
 import { sound } from './sound'
 import { cardByID, search, standardOptions } from './tcgplayer'
-import { CardMatch, cardIndex, cropWithBorder, fitToCardSize, findCards, groupOutlines, identifyPhoto, imageDataFromSource, imageDataToJPEG, Quad, rgbToDataURL } from './recognizer'
+import { CardMatch, cardIndex, identifyPhoto, imageDataFromSource, imageDataToJPEG, Quad, rgbToDataURL } from './recognizer'
 import { foldTokens, newID, Observable } from './util'
 import SKILL from './skill.json'
 
@@ -249,7 +249,7 @@ export const photoCrop = {
   saved(): PhotoCrop | undefined { try { return JSON.parse(localStorage.getItem(CROP_KEY) ?? 'null') ?? undefined } catch { return undefined } },
   save(crop: PhotoCrop) { try { localStorage.setItem(CROP_KEY, JSON.stringify(crop)) } catch {} },
   /** Crop each new scan the same way as soon as it arrives. */
-  get auto(): boolean { return localStorage.getItem('Emeralda.photoCropAuto') === '1' },
+  get auto(): boolean { return localStorage.getItem('Emeralda.photoCropAuto') !== '0' },
   set auto(on: boolean) { localStorage.setItem('Emeralda.photoCropAuto', on ? '1' : '0') }
 }
 
@@ -413,6 +413,7 @@ class ScanStore extends Observable {
   /** Crops photos (from their uncropped originals, so a crop can be redone) and identifies them again. */
   async cropPhotos(ids: string[], crop: PhotoCrop | null) {
     photoCrop.save(crop ?? { left: 0, top: 0, right: 0, bottom: 0 })
+    if (crop) photoCrop.auto = true
     for (const id of ids) {
       const photo = this.photos.find((p) => p.id === id)
       if (!photo || statusBusy(photo.status) && photo.status.kind !== 'queued' && photo.status.kind !== 'done') continue
@@ -592,72 +593,53 @@ class ScanStore extends Observable {
     }
   }
 
-  /** Scans: each card cut out with a border of the scanner's backing, saved under its name (Card Identifier style). */
+  /** Scans are saved as the page itself, with your crop (Crop → apply) and nothing else: no automatic cutting.
+   *  Named after the card on it (the first card and how many more, if a page holds several). */
   private async saveScanCrops(photoID: string) {
     const photo = this.photos.find((p) => p.id === photoID)
     if (!photo?.scan || !photo.full) return
     try {
-      const full = await imageDataFromSource(photo.full)
-      const source = await imageDataFromSource(photo.source)
-      const k = full.width / source.width
-      const border = Math.round((photo.scan.borderMm * photo.scan.dpi) / 25.4)
       if (photo.savedPaths?.length) await bridge.deleteOwnFiles(photo.savedPaths)
-      const first = photo.firstSeq ?? scanner.nextSeq
-      let seq = first
-      const saved: string[] = []
-      for (const cardID of photo.cardIDs) {
-        const card = this.cards.get(cardID)
-        if (!card?.corners) continue
-        const corners = fitToCardSize(card.corners.map(([x, y]) => [x * k, y * k]) as Quad, photo.scan.dpi / 25.4)
-        const chosen = chosenCard(card)
-        const stem = `${String(seq).padStart(3, '0')} ${chosen?.name ?? card.read.name} - ${chosen?.set.name ?? card.read.set_name ?? ''} ${card.read.number ?? ''}`.trim()
-        const picture = imageDataToJPEG(cropWithBorder(full, corners, border))
-        const path = await bridge.saveImageTo(picture, photo.scan.dir, stem)
-        this.patchCard(cardID, { photoPaths: [path], crop: picture, corners: corners.map(([x, y]) => [x / k, y / k]) as Quad })
-        saved.push(path)
-        seq++
+      const cards = photo.cardIDs.map((id) => this.cards.get(id)).filter((c): c is ScanCard => !!c)
+      if (!cards.length) { this.patch(photoID, { savedPaths: [] }); return }
+      const seq = photo.firstSeq ?? scanner.nextSeq
+      const first = cards[0]
+      const chosen = chosenCard(first)
+      const more = cards.length > 1 ? ` and ${cards.length - 1} more` : ''
+      const stem = `${String(seq).padStart(3, '0')} ${chosen?.name ?? first.read.name} - ${chosen?.set.name ?? first.read.set_name ?? ''} ${first.read.number ?? ''}`.trim() + more
+      const path = await bridge.saveImageTo(photo.full, photo.scan.dir, stem)
+      for (const c of cards) {
+        // One card on the page: show the page itself as its picture, exactly as saved.
+        this.patchCard(c.id, cards.length === 1 ? { photoPaths: [path], crop: photo.source } : { photoPaths: [path] })
       }
-      this.patch(photoID, { savedPaths: saved, firstSeq: first })
-      scanner.nextSeq = Math.max(scanner.nextSeq, seq)
+      this.patch(photoID, { savedPaths: [path], firstSeq: seq })
+      scanner.nextSeq = Math.max(scanner.nextSeq, seq + 1)
     } catch (error: any) {
-      this.patch(photoID, { notes: `Couldn’t save the scans: ${error?.message ?? error}` })
+      this.patch(photoID, { notes: `Couldn’t save the scan: ${error?.message ?? error}` })
     }
   }
 
-  /** A page of card backs: pair them, by position, with the cards on the page scanned before it. */
+  /** A page of card backs: it goes with the page of fronts scanned before it, saved as that page's back. */
   private pairBacks(photo: ScanPhoto): boolean {
     const index = this.photos.findIndex((p) => p.id === photo.id)
     const fronts = this.photos.slice(index + 1).find((p) => p.scan && p.scan.side !== 'back' && !p.pairedWith && p.cardIDs.length)
     if (!fronts || !photo.full) return false
     this.patch(photo.id, { status: { kind: 'looking' }, pairedWith: fronts.id })
     ;(async () => {
-      const full = await imageDataFromSource(photo.full!)
-      const outlines = groupOutlines(await findCards(full, 18)).map((g) => fitToCardSize(g[0], photo.scan!.dpi / 25.4))
-      const cards = fronts.cardIDs.map((id) => this.cards.get(id)).filter((c): c is ScanCard => !!c)
-      // A back page is the front page flipped left-to-right: mirror the order within each row.
-      const mirrored = [...outlines].sort((a, b) => {
-        const ay = (a[0][1] + a[2][1]) / 2
-        const by = (b[0][1] + b[2][1]) / 2
-        const tall = Math.abs(a[3][1] - a[0][1])
-        return Math.abs(ay - by) > tall * 0.5 ? ay - by : (b[0][0] + b[2][0]) - (a[0][0] + a[2][0])
-      })
-      const border = Math.round((photo.scan!.borderMm * photo.scan!.dpi) / 25.4)
       const previous = this.photos.find((p) => p.id === photo.id)?.savedPaths
       if (previous?.length) await bridge.deleteOwnFiles(previous)
+      const cards = fronts.cardIDs.map((id) => this.cards.get(id)).filter((c): c is ScanCard => !!c)
+      const frontPath = fronts.savedPaths?.[0] ?? cards[0]?.photoPaths[0]
       const backPaths: string[] = []
-      let saved = 0
-      for (let i = 0; i < Math.min(cards.length, mirrored.length); i++) {
-        const front = cards[i]
-        const crop = imageDataToJPEG(cropWithBorder(full, mirrored[i], border))
-        let paths = front.photoPaths
-        if (front.photoPaths[0]) {
-          const stem = front.photoPaths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '') + ' back'
-          const backPath = await bridge.saveImageTo(crop, photo.scan!.dir, stem)
-          paths = [...front.photoPaths.slice(0, 1), backPath]
-          backPaths.push(backPath)
-          saved++
-        }
-        this.patchCard(front.id, { backCrop: crop, photoPaths: paths })
+      let backPath: string | undefined
+      if (frontPath) {
+        const stem = frontPath.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '') + ' back'
+        backPath = await bridge.saveImageTo(photo.full!, photo.scan!.dir, stem)
+        backPaths.push(backPath)
+      }
+      for (const front of cards) {
+        const paths = backPath ? [...front.photoPaths.slice(0, 1), backPath] : front.photoPaths
+        this.patchCard(front.id, { backCrop: photo.source, photoPaths: paths })
         // The front may already be in the bundle: give that line the back photo too.
         if (front.photoPaths[0]) for (const line of session.bundleLines) {
           if (line.photoPaths?.[0] === front.photoPaths[0]) session.updateBundleLine(line.id, (l) => ({ ...l, photoPaths: paths }))
@@ -665,7 +647,7 @@ class ScanStore extends Observable {
       }
       this.patch(fronts.id, { pairedWith: photo.id })
       this.patch(photo.id, { savedPaths: backPaths })
-      this.patch(photo.id, { status: { kind: 'done' }, notes: `Backs of “${fronts.name}” (${saved} saved).` })
+      this.patch(photo.id, { status: { kind: 'done' }, notes: `Back of “${fronts.name}”${backPath ? ', saved' : ''}.` })
     })()
       .catch((error) => this.patch(photo.id, { status: { kind: 'failed', message: error?.message ?? String(error) } }))
       // Scanned pages wait for each other, so start the next one now this page is finished.
