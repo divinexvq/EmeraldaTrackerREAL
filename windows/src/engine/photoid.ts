@@ -642,7 +642,10 @@ class ScanStore extends Observable {
       this.patch(fronts.id, { pairedWith: photo.id })
       this.patch(photo.id, { savedPaths: backPaths })
       this.patch(photo.id, { status: { kind: 'done' }, notes: `Backs of “${fronts.name}” (${saved} saved).` })
-    })().catch((error) => this.patch(photo.id, { status: { kind: 'failed', message: error?.message ?? String(error) } }))
+    })()
+      .catch((error) => this.patch(photo.id, { status: { kind: 'failed', message: error?.message ?? String(error) } }))
+      // Scanned pages wait for each other, so start the next one now this page is finished.
+      .finally(() => this.pump())
     return true
   }
 

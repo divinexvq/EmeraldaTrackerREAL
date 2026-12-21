@@ -22,11 +22,20 @@ export function audListPrice(listPriceUSD: number | undefined, marketUSD: number
 
 const money = (aud?: number) => (aud === undefined ? '' : `$${aud % 1 ? aud.toFixed(2) : aud.toFixed(0)}`)
 
+/** Each card in the collection has its own 10-digit SKU, made from its record's ID, so it's the same on every
+ *  device and never changes. Digits only, because Code 128 packs digits two to a bar pattern: the barcode stays
+ *  short enough to print with wide, easy-to-scan bars on a 30 mm label. Scanning it into Inventory's search finds the card. */
+export function lotSKU(lot: { id: string }): string {
+  const hex = lot.id.replace(/-/g, '').slice(0, 12)
+  return String(parseInt(hex, 16) % 10_000_000_000).padStart(10, '0')
+}
+
 export function lotFields(lot: Lot, quote?: TCGPrice): LabelFields {
   const market = PortfolioMath.unitMarket(lot, quote)
   const price = audListPrice(lot.listPrice, market)
   const number = lot.printedTotal && !lot.number.includes('/') ? `${lot.number}/${lot.printedTotal}` : lot.number
   return {
+    sku: lotSKU(lot),
     price: money(price), final: price === undefined ? '' : String(price), aud: market === undefined ? '' : (market * audRate()).toFixed(2),
     usd: market === undefined ? '' : market.toFixed(2), name: lot.name, set: lot.setName, number, rarity: lot.rarity,
     printing: VariantName.display(lot.variant), lang: /japan/i.test(lot.setName) || lot.setID.startsWith('jp') ? 'Japanese' : 'English',
@@ -41,6 +50,7 @@ export function cardFields(card: RemoteCard, variant?: string): LabelFields {
   const price = audListPrice(undefined, market)
   const number = card.set.printedTotal && card.number && !card.number.includes('/') ? `${card.number}/${card.set.printedTotal}` : card.number ?? ''
   return {
+    sku: '',
     price: money(price), final: price === undefined ? '' : String(price), aud: market === undefined ? '' : (market * audRate()).toFixed(2),
     usd: market === undefined ? '' : market.toFixed(2), name: card.name, set: card.set.name, number, rarity: card.rarity ?? '',
     printing: key ? VariantName.display(key) : '', lang: isJapanese(card) ? 'Japanese' : 'English', id: card.id,
@@ -65,6 +75,7 @@ class LabelStore extends Observable {
       return {
         ...base, ...raw,
         priceTemplate: normaliseDesign(raw.priceTemplate) ?? base.priceTemplate,
+        skuTemplate: normaliseDesign(raw.skuTemplate) ?? base.skuTemplate,
         current: normaliseDesign(raw.current) ?? base.current,
         designs: Object.fromEntries(Object.entries(raw.designs ?? {}).flatMap(([k, v]) => { const d = normaliseDesign(v); return d ? [[k, d]] : [] }))
       }
@@ -156,12 +167,12 @@ class LabelStore extends Observable {
     }
   }
 
-  /** Price labels with the price template, one per card (or per copy). */
-  async printPriceLabels(items: { fields: LabelFields; copies?: number }[]) {
+  /** Price or SKU labels, one per card (or per copy). */
+  async printPriceLabels(items: { fields: LabelFields; copies?: number }[], kind: 'price' | 'sku' = 'price') {
     const list: LabelFields[] = []
-    for (const item of items) for (let i = 0; i < Math.max(1, item.copies ?? 1); i++) list.push(item.fields)
-    await this.print(this.settings.priceTemplate, list)
-    this.note(`Printed ${list.length} price ${list.length === 1 ? 'label' : 'labels'}.`)
+    for (const item of items) for (let i = 0; i < Math.max(0, item.copies ?? 1); i++) list.push(item.fields)
+    await this.print(kind === 'sku' ? this.settings.skuTemplate : this.settings.priceTemplate, list)
+    this.note(`Printed ${list.length} ${kind === 'sku' ? 'SKU' : 'price'} ${list.length === 1 ? 'label' : 'labels'}.`)
   }
 
   async feed() { if (!this.printer) await this.connect(this.settings.port); await this.printer!.feed() }

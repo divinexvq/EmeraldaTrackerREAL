@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, Info, LineChart, Plus, Layers, Printer, RefreshCw, ShoppingBag } from 'lucide-react'
-import { lotFields } from '../engine/labelstore'
+import { lotFields, lotSKU } from '../engine/labelstore'
 import { listings } from '../engine/listings'
 import { PriceLabelSheet } from './Labels'
 import { AuctionSale, ebaySignIn, ebaySolds, emptyReport, keyword, loadPreview, PreviewQuery, PreviewReport, SLAB_FILTERS, SlabFilter } from '../engine/feeds'
@@ -125,14 +125,15 @@ function LotInspector({ lotID }: { lotID: string }) {
         {!remote && !graded && <div className="caption">Market price loads from TCGPlayer when this card is fetched.</div>}
       </div>
 
+      <div className="row small"><span className="faint">SKU</span><span className="num selectable">{lotSKU(lot)}</span></div>
       <div className="row wrap">
         <button className="btn gold no-drag" onClick={() => session.set('sellLotID', lot.id)}>Mark sold</button>
         <button className="btn no-drag" onClick={() => session.set('removeLotID', lot.id)}>Remove without selling</button>
-        <button className="btn no-drag" onClick={() => setLabel(true)}><Printer size={13} /> Price label</button>
+        <button className="btn no-drag" onClick={() => setLabel(true)} title={`SKU ${lotSKU(lot)}`}><Printer size={13} /> Label (price / SKU)</button>
         <button className="btn no-drag" onClick={() => { listings.addLot(lot, session.price(lot)); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}><ShoppingBag size={13} /> List on eBay</button>
         {!graded && <button className="btn no-drag" disabled={session.isRefreshing} onClick={() => session.refreshCard(lot.cardID)}><RefreshCw size={13} /> Refresh this price</button>}
       </div>
-      {label && <PriceLabelSheet items={[{ title: `${lot.name} · ${lot.setName}`, fields: lotFields(lot, session.price(lot)), copies: lot.quantity }]} onClose={() => setLabel(false)} />}
+      {label && <PriceLabelSheet allowSku items={[{ title: `${lot.name} · ${lot.setName}`, fields: lotFields(lot, session.price(lot)), copies: lot.quantity }]} onClose={() => setLabel(false)} />}
 
       {!graded && (
         <div className="card col" style={{ gap: 10 }}>

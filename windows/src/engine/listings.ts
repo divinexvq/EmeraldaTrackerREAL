@@ -1,6 +1,6 @@
 import { bridge } from './bridge'
 import { buildCSV, EbayOptions, ListingItem, loadEbayOptions, saveEbayOptions } from './ebaycsv'
-import { audListPrice } from './labelstore'
+import { audListPrice, lotSKU } from './labelstore'
 import { library } from './library'
 import { PortfolioMath } from './math'
 import { bestPrice, isJapanese, Lot, priceMap, RemoteCard, resolveCondition, TCGPrice, VariantName } from './models'
@@ -26,6 +26,7 @@ export interface ListingDraft {
   photoPaths: string[] // files on this PC
   photoURLs: string[] // already hosted (lot photos)
   image?: string
+  sku?: string
 }
 
 const KEY = 'Emeralda.ebayDrafts'
@@ -80,7 +81,7 @@ class ListingStore extends Observable {
       rarity: lot.rarity, year: '', japanese: /japan/i.test(lot.setName), variant: lot.variant,
       price: audListPrice(lot.listPrice, market), quantity: lot.quantity,
       condition: lot.condition ? resolveCondition(lot.condition) : this.options.defaultCondition,
-      photoPaths: lotPhotos.get(lot.id), photoURLs: lot.photos ?? [], image: lot.imageSmall
+      photoPaths: lotPhotos.get(lot.id), photoURLs: lot.photos ?? [], image: lot.imageSmall, sku: lotSKU(lot)
     }
     this.drafts = [...this.drafts, draft]
     this.save()
@@ -143,7 +144,7 @@ class ListingStore extends Observable {
       for (const d of this.drafts) {
         const photos = [...d.photoURLs, ...d.photoPaths.map((p) => urls.get(p)).filter((u): u is string => !!u)]
         if (d.price === undefined) { problems.push(`${d.name}: no price, left out`); continue }
-        items.push({ name: d.name, set: d.set, number: d.number, rarity: d.rarity, year: d.year, japanese: d.japanese, variant: d.variant, price: d.price, quantity: d.quantity, condition: d.condition, photos })
+        items.push({ name: d.name, set: d.set, number: d.number, rarity: d.rarity, year: d.year, japanese: d.japanese, variant: d.variant, price: d.price, quantity: d.quantity, condition: d.condition, photos, sku: d.lotID ? lotSKU({ id: d.lotID }) : undefined })
         // Keep hosted photo URLs with the lot so every device (and the next export) has them.
         if (d.lotID && photos.length) {
           library.setPhotos(d.lotID, photos)
@@ -154,7 +155,7 @@ class ListingStore extends Observable {
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
       const saved = await bridge.saveText(`eBay listings ${stamp}.csv`, buildCSV(items, this.options))
       if (!saved) return undefined
-      this.setOptions({ skuStart: this.options.skuStart + items.length })
+      this.setOptions({ skuStart: this.options.skuStart + items.filter((i) => !i.sku).length })
       return `Saved ${items.length} ${items.length === 1 ? 'listing' : 'listings'}. Upload the file in eBay Seller Hub → Reports → Uploads.` + (problems.length ? `\n${problems.join('\n')}` : '')
     } finally {
       this.exporting = false

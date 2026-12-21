@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Barcode, Bluetooth, BluetoothOff, Copy, Download, FileUp, Image as ImageIcon, Plus, Printer, QrCode, Save, Square, Trash2, Type, Unplug } from 'lucide-react'
 import { bridge } from '../engine/bridge'
 import { labels } from '../engine/labelstore'
-import { defaultDesign, defaultPriceTemplate, LabelDesign, LabelItem, lengthPx, newItem, PLACEHOLDERS, previewDataURL, renderLabel, Rendered, SAMPLE_FIELDS } from '../engine/labels'
+import { defaultDesign, defaultPriceTemplate, defaultSkuTemplate, LabelDesign, LabelItem, lengthPx, newItem, PLACEHOLDERS, previewDataURL, renderLabel, Rendered, SAMPLE_FIELDS } from '../engine/labels'
 import { session } from '../engine/session'
 import { sound } from '../engine/sound'
 import { Eyebrow, Modal, Select, SlidingPills, Spinner, Stepper, Toggle, useStores } from './common'
@@ -14,7 +14,7 @@ const FONTS = [
 ]
 const FORMATS = ['CODE128', 'CODE39', 'EAN13', 'UPC', 'ITF'].map((id) => ({ id, title: id }))
 
-type Mode = 'label' | 'price'
+type Mode = 'label' | 'price' | 'sku'
 
 export function Labels() {
   useStores(labels)
@@ -25,15 +25,15 @@ export function Labels() {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState('')
   const drag = useRef<{ id: string; x: number; y: number; ox: number; oy: number } | null>(null)
-  const design = mode === 'price' ? labels.settings.priceTemplate : labels.settings.current
+  const design = mode === 'price' ? labels.settings.priceTemplate : mode === 'sku' ? labels.settings.skuTemplate : labels.settings.current
 
-  const setDesign = (change: (d: LabelDesign) => void) => labels.update((s) => change(mode === 'price' ? s.priceTemplate : s.current))
+  const setDesign = (change: (d: LabelDesign) => void) => labels.update((s) => change(mode === 'price' ? s.priceTemplate : mode === 'sku' ? s.skuTemplate : s.current))
   const setItem = (id: string, change: Partial<LabelItem>) => setDesign((d) => { d.items = d.items.map((it) => (it.id === id ? ({ ...it, ...change } as LabelItem) : it)) })
 
   const designKey = JSON.stringify(design)
   useEffect(() => {
     let alive = true
-    renderLabel(design, mode === 'price' ? SAMPLE_FIELDS : null).then((r) => alive && setRendered(r))
+    renderLabel(design, mode !== 'label' ? SAMPLE_FIELDS : null).then((r) => alive && setRendered(r))
     return () => { alive = false }
   }, [designKey, mode])
 
@@ -67,7 +67,7 @@ export function Labels() {
       <div className="row top" style={{ flex: 1, minHeight: 0, gap: 0, borderTop: '1px solid var(--line)' }}>
         <div className="col" style={{ flex: 1, overflow: 'auto', padding: 20, gap: 16, height: '100%' }}>
           <div className="row spread wrap">
-            <SlidingPills<Mode> items={[{ id: 'price', title: 'Price label template' }, { id: 'label', title: 'Label' }]} value={mode} onChange={(m) => { setMode(m); setSelected(null) }} />
+            <SlidingPills<Mode> items={[{ id: 'price', title: 'Price label' }, { id: 'sku', title: 'SKU label' }, { id: 'label', title: 'Free label' }]} value={mode} onChange={(m) => { setMode(m); setSelected(null) }} />
             <div className="row wrap">
               {(['text', 'qr', 'barcode', 'image', 'box'] as const).map((kind) => {
                 const Icon = { text: Type, qr: QrCode, barcode: Barcode, image: ImageIcon, box: Square }[kind]
@@ -101,17 +101,17 @@ export function Labels() {
             <div className="tiny faint" style={{ marginTop: 8 }}>{design.lenMm} mm × 12 mm · {lengthPx(design)} × 96 dots · drag items to move them</div>
           </div>
 
-          {mode === 'price' && <div className="caption">Placeholders: <span className="selectable">{PLACEHOLDERS}</span>. The preview uses a sample card; printing fills in each card. Turn on “Shrink to fit” so long names stay on the label.</div>}
+          {mode !== 'label' && <div className="caption">{mode === 'sku' ? 'Each card in your collection has its own 10-digit SKU. The barcode is Code 128, which any barcode scanner reads; scanning it into Inventory’s search finds the card. ' : ''}Placeholders: <span className="selectable">{PLACEHOLDERS}</span>. The preview uses a sample card; printing fills in each card. Turn on “Shrink to fit” so long names stay on the label.</div>}
 
           <div className="row wrap">
             <Counter value={copies} min={1} max={50} onChange={setCopies} label="Copies" />
-            <button className="btn gold no-drag" disabled={!!busy || labels.printing} onClick={() => run('print', async () => { await labels.print(design, [mode === 'price' ? SAMPLE_FIELDS : null], copies); sound.play('success') })}>
-              {busy === 'print' || labels.printing ? <Spinner size={13} /> : <Printer size={14} />} {mode === 'price' ? 'Print a sample' : 'Print'}
+            <button className="btn gold no-drag" disabled={!!busy || labels.printing} onClick={() => run('print', async () => { await labels.print(design, [mode !== 'label' ? SAMPLE_FIELDS : null], copies); sound.play('success') })}>
+              {busy === 'print' || labels.printing ? <Spinner size={13} /> : <Printer size={14} />} {mode !== 'label' ? 'Print a sample' : 'Print'}
             </button>
             <button className="btn no-drag" disabled={!!busy} onClick={() => run('feed', () => labels.feed())}>Feed</button>
             <button className="btn no-drag" disabled={!!busy} title="Finds the gap between labels so printing starts at the edge of the next label" onClick={() => run('cal', () => labels.calibrate(design.paper))}>Find label edge</button>
           </div>
-          {mode === 'price' && <div className="small muted">To print price labels for your cards, select them in Inventory or Photo ID and choose “Price labels”.</div>}
+          {mode !== 'label' && <div className="small muted">To print labels for your cards, select them in Inventory and choose “Labels”, or use “Label” on a card.</div>}
 
           <div className="card col" style={{ gap: 10 }}>
             <Eyebrow>Saved designs</Eyebrow>
@@ -120,13 +120,13 @@ export function Labels() {
               <button className="btn small no-drag" disabled={!name.trim()} onClick={() => { labels.update((s) => { s.designs[name.trim()] = JSON.parse(JSON.stringify(design)) }); session.showBanner(`Saved “${name.trim()}”.`, false, 'success') }}><Save size={13} /> Save</button>
               <button className="btn small no-drag" onClick={() => run('import', async () => { const msg = await labels.importFile(); if (msg) session.showBanner(msg, false, 'success') })}><FileUp size={13} /> Import from Card Identifier…</button>
               <button className="btn small no-drag" onClick={async () => { if (await bridge.saveText(`${name.trim() || 'label'}.json`, JSON.stringify(design, null, 1))) session.showBanner('Saved the design file.', false, 'success') }}><Download size={13} /> Export</button>
-              <button className="btn small no-drag" onClick={() => { setDesign((d) => Object.assign(d, mode === 'price' ? defaultPriceTemplate() : { ...defaultDesign(), items: [] })); setSelected(null) }}>{mode === 'price' ? 'Reset template' : 'New blank'}</button>
+              <button className="btn small no-drag" onClick={() => { setDesign((d) => Object.assign(d, mode === 'price' ? defaultPriceTemplate() : mode === 'sku' ? defaultSkuTemplate() : { ...defaultDesign(), items: [] })); setSelected(null) }}>{mode !== 'label' ? 'Reset template' : 'New blank'}</button>
             </div>
             {Object.keys(labels.settings.designs).length > 0 && (
               <div className="row wrap" style={{ gap: 6 }}>
                 {Object.keys(labels.settings.designs).sort().map((n) => (
                   <span key={n} className="chip" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-                    <button className="plain-button no-drag" title={`Use “${n}” ${mode === 'price' ? 'as the price label template' : ''}`} onClick={() => { setDesign((d) => Object.assign(d, JSON.parse(JSON.stringify(labels.settings.designs[n])))); setName(n); setSelected(null); sound.play('select') }}>{n}</button>
+                    <button className="plain-button no-drag" title={`Use “${n}” ${mode === 'price' ? 'as the price label template' : mode === 'sku' ? 'as the SKU label template' : ''}`} onClick={() => { setDesign((d) => Object.assign(d, JSON.parse(JSON.stringify(labels.settings.designs[n])))); setName(n); setSelected(null); sound.play('select') }}>{n}</button>
                     <button className="plain-button no-drag faint" title="Delete" onClick={() => labels.update((s) => { delete s.designs[n] })}><Trash2 size={11} /></button>
                   </span>
                 ))}
@@ -258,22 +258,28 @@ export function PrinterPill() {
 }
 
 /** Sheet for printing price labels for a set of cards (from Inventory or Photo ID). */
-export function PriceLabelSheet({ items, onClose }: { items: { title: string; fields: Record<string, string>; copies?: number }[]; onClose: () => void }) {
+export function PriceLabelSheet({ items, onClose, allowSku }: { items: { title: string; fields: Record<string, string>; copies?: number }[]; onClose: () => void; allowSku?: boolean }) {
   useStores(labels)
   const [copies, setCopies] = useState<number[]>(items.map((i) => i.copies ?? 1))
   const [preview, setPreview] = useState<string>()
+  const [kind, setKind] = useState<'price' | 'sku'>(allowSku && localStorage.getItem('Emeralda.labelKind') === 'sku' ? 'sku' : 'price')
   useEffect(() => {
-    if (items[0]) renderLabel(labels.settings.priceTemplate, items[0].fields).then((r) => setPreview(previewDataURL(r, 2)))
-  }, [])
+    if (items[0]) renderLabel(kind === 'sku' ? labels.settings.skuTemplate : labels.settings.priceTemplate, items[0].fields).then((r) => setPreview(previewDataURL(r, 2)))
+    try { localStorage.setItem('Emeralda.labelKind', kind) } catch {}
+  }, [kind])
   const total = copies.reduce((a, b) => a + b, 0)
   return (
     <Modal onClose={onClose}>
-        <h2>Price labels</h2>
+        <div className="row spread">
+          <h2>{kind === 'sku' ? 'SKU labels' : 'Price labels'}</h2>
+          {allowSku && <SlidingPills<'price' | 'sku'> items={[{ id: 'price', title: 'Price' }, { id: 'sku', title: 'SKU barcode' }]} value={kind} onChange={setKind} />}
+        </div>
         {preview && <img src={preview} alt="" style={{ alignSelf: 'flex-start', borderRadius: 6, imageRendering: 'pixelated' }} />}
         <div className="col" style={{ gap: 4, maxHeight: 300, overflow: 'auto' }}>
           {items.map((it, i) => (
             <div key={i} className="row spread small">
               <span className="ellipsis grow">{it.title}</span>
+              {kind === 'sku' && <span className="num faint small">{it.fields.sku}</span>}
               <span className="num gold" style={{ width: 60, textAlign: 'right' }}>{it.fields.price || '—'}</span>
               <Counter value={copies[i]} min={0} max={50} onChange={(v) => setCopies(copies.map((c, j) => (j === i ? v : c)))} suffix="×" />
             </div>
@@ -285,9 +291,9 @@ export function PriceLabelSheet({ items, onClose }: { items: { title: string; fi
             <button className="btn" onClick={onClose}>Close</button>
             <button className="btn gold" disabled={!total || labels.printing} onClick={async () => {
               try {
-                await labels.printPriceLabels(items.map((it, i) => ({ fields: it.fields, copies: copies[i] })).filter((it) => it.copies > 0))
+                await labels.printPriceLabels(items.map((it, i) => ({ fields: it.fields, copies: copies[i] })).filter((it) => it.copies > 0), kind)
                 sound.play('success')
-                session.showBanner(`Printed ${total} price ${total === 1 ? 'label' : 'labels'}.`, false, 'success')
+                session.showBanner(`Printed ${total} ${kind === 'sku' ? 'SKU' : 'price'} ${total === 1 ? 'label' : 'labels'}.`, false, 'success')
                 onClose()
               } catch (error: any) { session.showBanner(error?.message ?? String(error), true) }
             }}>{labels.printing ? <Spinner size={13} /> : <Printer size={14} />} Print {total}</button>

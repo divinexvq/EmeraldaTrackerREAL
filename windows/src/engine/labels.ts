@@ -29,6 +29,7 @@ export interface LabelDesign {
 export type LabelFields = Record<string, string>
 
 export interface LabelSettings {
+  skuTemplate: LabelDesign
   priceTemplate: LabelDesign
   current: LabelDesign
   designs: Record<string, LabelDesign>
@@ -38,7 +39,7 @@ export interface LabelSettings {
   port: string
 }
 
-export const PLACEHOLDERS = '{price} {final} {aud} {usd} {name} {set} {number} {rarity} {printing} {lang} {id} {url}'
+export const PLACEHOLDERS = '{sku} {price} {final} {aud} {usd} {name} {set} {number} {rarity} {printing} {lang} {id} {url}'
 
 export const uid = () => Math.random().toString(16).slice(2, 9)
 
@@ -55,11 +56,20 @@ export function defaultPriceTemplate(): LabelDesign {
   ] }
 }
 
-export function defaultLabelSettings(): LabelSettings {
-  return { priceTemplate: defaultPriceTemplate(), current: defaultDesign(), designs: {}, feedAdjMm: 0, realign: false, prefeed: false, port: '' }
+/** SKU label: a scannable Code 128 barcode of the card's SKU, with its price and name. */
+export function defaultSkuTemplate(): LabelDesign {
+  return { lenMm: 30, paper: '00', density: 15, border: false, invert: false, dither: false, flip: false, items: [
+    { id: uid(), type: 'barcode', data: '{sku}', format: 'CODE128', height: 36, module: 2, showText: true, x: 14, y: 2 },
+    { id: uid(), type: 'text', text: '{price}  {name}', size: 14, bold: true, font: 'sans-serif', align: 'center', x: 104, y: 67, fit: true },
+    { id: uid(), type: 'text', text: '{set} {number}', size: 11, bold: false, font: 'sans-serif', align: 'center', x: 104, y: 84, fit: true }
+  ] }
 }
 
-export const SAMPLE_FIELDS: LabelFields = { price: '$12', final: '12', aud: '10.03', usd: '6.59', name: 'Charizard ex', set: 'Obsidian Flames',
+export function defaultLabelSettings(): LabelSettings {
+  return { skuTemplate: defaultSkuTemplate(), priceTemplate: defaultPriceTemplate(), current: defaultDesign(), designs: {}, feedAdjMm: 0, realign: false, prefeed: false, port: '' }
+}
+
+export const SAMPLE_FIELDS: LabelFields = { sku: '4073581296', price: '$12', final: '12', aud: '10.03', usd: '6.59', name: 'Charizard ex', set: 'Obsidian Flames',
   number: '125/197', rarity: 'Double Rare', printing: 'Normal', lang: 'English', id: '509981', url: 'https://www.tcgplayer.com/product/509981' }
 
 export function lengthPx(design: LabelDesign) {

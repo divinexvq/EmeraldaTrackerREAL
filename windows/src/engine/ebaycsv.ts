@@ -88,6 +88,8 @@ export interface ListingItem {
   condition?: string
   photos: string[] // https URLs
   supertype?: string
+  /** The card's own SKU (cards from the collection); others are numbered from the SKU prefix. */
+  sku?: string
 }
 
 export function asciiText(text: unknown): string {
@@ -177,7 +179,11 @@ function csvCell(text: string) {
 /** The whole file, as eBay's template: 4 header lines, CRLF line endings, no byte-order mark. */
 export function buildCSV(items: ListingItem[], opts: EbayOptions, now = Date.now()): string {
   const lines = [...HEADER_LINES.map((l) => l.replace('{created}', String(now))), COLUMNS.map(csvCell).join(',')]
-  items.forEach((item, i) => lines.push(listingRow(item, opts, `${opts.skuPrefix}${String(opts.skuStart + i).padStart(4, '0')}`).map(csvCell).join(',')))
+  let next = opts.skuStart
+  for (const item of items) {
+    const sku = item.sku || `${opts.skuPrefix}${String(next++).padStart(4, '0')}`
+    lines.push(listingRow(item, opts, sku).map(csvCell).join(','))
+  }
   return lines.join('\r\n') + '\r\n'
 }
 
