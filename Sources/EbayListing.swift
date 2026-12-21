@@ -217,6 +217,29 @@ struct ListingDraft: Codable, Identifiable, Hashable {
     var image: String?
 }
 
+/// Card pictures kept for listings (a card cut out of a photo, when there's no scan of it).
+enum ListingPhotos {
+    static var folder: URL {
+        #if os(macOS)
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Emeralda Tracker", isDirectory: true)
+        #else
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        #endif
+        let folder = base.appendingPathComponent("Listing photos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    static func save(_ image: CGImage?, name: String) -> [String] {
+        guard let image else { return [] }
+        let clean = String(name.replacingOccurrences(of: #"[/:\\]+"#, with: " ", options: .regularExpression).prefix(80))
+        let url = folder.appendingPathComponent("\(clean) \(UUID().uuidString.prefix(6)).jpg")
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return [] }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? [url.path] : []
+    }
+}
+
 /// Photo files on this device for inventory lots. Only uploaded URLs travel with the lot to other devices.
 enum LotPhotos {
     private static let key = "Emeralda.lotPhotos"

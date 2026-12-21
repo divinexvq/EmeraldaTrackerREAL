@@ -36,6 +36,7 @@ enum CardToolsCheck {
         }
         guard let data = store.data else { return 1 }
         setvbuf(stdout, nil, _IOLBF, 0)
+        CardRecognizer.debugLog = true
         print("index: \(data.ids.count) cards")
         let photos = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".jpg") }.sorted()
         for name in photos {

@@ -382,6 +382,9 @@ enum CardRecognizer {
     }
     private static let cache = PrintCache()
 
+    /// Set by the --card-check command to print what the picture check does.
+    nonisolated(unsafe) static var debugLog = false
+
     static func featurePrint(_ image: CGImage) -> VNFeaturePrintObservation? {
         let request = VNGenerateImageFeaturePrintRequest()
         request.imageCropAndScaleOption = .scaleFill
@@ -389,8 +392,38 @@ enum CardRecognizer {
         return request.results?.first
     }
 
-    private static func referencePrint(_ id: String) async -> VNFeaturePrintObservation? {
-        if let hit = await cache.get(id) { return hit }
+    final class PrintBox: @unchecked Sendable {
+        let print: VNFeaturePrintObservation
+        init(_ print: VNFeaturePrintObservation) { self.print = print }
+    }
+
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+    }
+
+    /// Vision work runs on its own queue, not on Swift's few concurrency threads.
+    static func featurePrintOffPool(_ image: CGImage) async -> PrintBox? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: featurePrint(image).map(PrintBox.init))
+            }
+        }
+    }
+
+    /// Gives up after `seconds` so one slow picture can't hold up the answer.
+    static func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async -> T?) async -> T? {
+        await withCheckedContinuation { continuation in
+            let once = Once()
+            Task { let value = await work(); if once.claim() { continuation.resume(returning: value) } }
+            Task { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); if once.claim() { continuation.resume(returning: nil) } }
+        }
+    }
+
+    private static func referencePrint(_ id: String) async -> PrintBox? {
+        if let hit = await cache.get(id) { return PrintBox(hit) }
+        let started = Date()
         for large in [true, false] {
             var request = URLRequest(url: imageURL(id, large: large))
             request.timeoutInterval = 10
@@ -400,10 +433,14 @@ enum CardRecognizer {
                   let source = CGImageSourceCreateWithData(data as CFData, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
                   let rgb = RGBImage(image, width: cardWidth, height: cardHeight),
-                  let scaled = rgb.cgImage(),
-                  let print = featurePrint(scaled) else { continue }
-            await cache.put(id, print)
-            return print
+                  let scaled = rgb.cgImage() else {
+                if debugLog { print("  picture \(id) \(large ? "large" : "small") failed after \(String(format: "%.1f", Date().timeIntervalSince(started)))s") }
+                continue
+            }
+            guard let box = await featurePrintOffPool(scaled) else { continue }
+            await cache.put(id, box.print)
+            if debugLog { print("  picture \(id) ok in \(String(format: "%.1f", Date().timeIntervalSince(started)))s") }
+            return box
         }
         return nil
     }
@@ -418,18 +455,24 @@ enum CardRecognizer {
         // Close calls (reprints, the same Pokémon with similar art) are settled by comparing pictures.
         let close = short.filter { $0.hash <= best.hash + 60 }
         var distances: [String: Float] = [:]
-        if check, close.count > 1, let query = views.first?.cgImage(), let q = featurePrint(query), let qr = views.first?.rotated180.cgImage().flatMap(featurePrint) {
-            await withTaskGroup(of: (String, Float?).self) { group in
-                for c in close.prefix(8) {
-                    group.addTask {
-                        guard let r = await referencePrint(c.id) else { return (c.id, nil) }
-                        var a: Float = 0, b: Float = 0
-                        try? q.computeDistance(&a, to: r)
-                        try? qr.computeDistance(&b, to: r)
-                        return (c.id, min(a, b))
+        if check, close.count > 1, let query = views.first?.cgImage(), let flipped = views.first?.rotated180.cgImage(),
+           let q = await featurePrintOffPool(query), let qr = await featurePrintOffPool(flipped) {
+            let candidates = Array(close.prefix(8))
+            // A few at a time, each with a time limit.
+            for batch in stride(from: 0, to: candidates.count, by: 4) {
+                let slice = candidates[batch..<min(batch + 4, candidates.count)]
+                await withTaskGroup(of: (String, Float?).self) { group in
+                    for c in slice {
+                        group.addTask {
+                            guard let r = await within(15, { await referencePrint(c.id) }) else { return (c.id, nil) }
+                            var a: Float = 0, b: Float = 0
+                            try? q.print.computeDistance(&a, to: r.print)
+                            try? qr.print.computeDistance(&b, to: r.print)
+                            return (c.id, min(a, b))
+                        }
                     }
+                    for await (id, d) in group { if let d { distances[id] = d } }
                 }
-                for await (id, d) in group { if let d { distances[id] = d } }
             }
         }
         var ranked = short

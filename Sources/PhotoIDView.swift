@@ -1134,7 +1134,7 @@ private struct ScanPhotoDetail: View {
                                 var added = 0
                                 for card in cards {
                                     guard let chosen = card.chosen else { continue }
-                                    ListingStore.shared.add(card: chosen, variant: card.read.variantKey, condition: card.read.slab == .raw ? card.read.conditionEstimate.rawValue : nil, photoPaths: card.photoPaths)
+                                    ListingStore.shared.add(card: chosen, variant: card.read.variantKey, condition: card.read.slab == .raw ? card.read.conditionEstimate.rawValue : nil, photoPaths: card.photoPaths.isEmpty ? ListingPhotos.save(card.crop?.cg, name: chosen.name) : card.photoPaths)
                                     store.mark(card.id, "ebay")
                                     added += 1
                                 }
@@ -1443,7 +1443,7 @@ private struct ScanCardDetail: View {
                 }
                 .buttonStyle(QuietButtonStyle())
                 Button {
-                    ListingStore.shared.add(card: card, variant: selected, condition: read.slab == .raw ? read.conditionEstimate.rawValue : nil, photoPaths: scan.photoPaths)
+                    ListingStore.shared.add(card: card, variant: selected, condition: read.slab == .raw ? read.conditionEstimate.rawValue : nil, photoPaths: scan.photoPaths.isEmpty ? ListingPhotos.save(scan.crop?.cg, name: card.name) : scan.photoPaths)
                     store.mark(scan.id, "ebay")
                     session.showBanner("Added \(card.name) to the eBay list.", sound: .coin)
                 } label: {

@@ -2,3 +2,9 @@
 enum Device {
     static var isPhone: Bool { false }
 }
+
+import AppKit
+
+extension NSImage {
+    var cg: CGImage? { cgImage(forProposedRect: nil, context: nil, hints: nil) }
+}
