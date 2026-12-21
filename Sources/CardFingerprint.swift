@@ -146,9 +146,14 @@ enum CardFingerprint {
     }
 
     private static func grey(_ rgb: [UInt8]) -> [UInt8] {
-        (0..<(rgb.count / 3)).map { i in
-            UInt8((77 * Int(rgb[i * 3]) + 150 * Int(rgb[i * 3 + 1]) + 29 * Int(rgb[i * 3 + 2]) + 128) >> 8)
+        var out = [UInt8](repeating: 0, count: rgb.count / 3)
+        for i in 0..<out.count {
+            let r: Int = 77 * Int(rgb[i * 3])
+            let g: Int = 150 * Int(rgb[i * 3 + 1])
+            let b: Int = 29 * Int(rgb[i * 3 + 2])
+            out[i] = UInt8((r + g + b + 128) >> 8)
         }
+        return out
     }
 
     private static func equalise(_ g: [UInt8]) -> [UInt8] {
@@ -161,9 +166,10 @@ enum CardFingerprint {
         guard let first = hist.firstIndex(where: { $0 > 0 }) else { return g }
         let cmin = cdf[first]
         if total == cmin { return g }
+        let span = Double(total - cmin)
         let lut = cdf.map { c -> UInt8 in
-            let v = (Double(c - cmin) * 255 / Double(total - cmin) + 0.5).rounded(.down)
-            return round255(v)
+            let scaled: Double = Double(c - cmin) * 255 / span
+            return round255((scaled + 0.5).rounded(.down))
         }
         return g.map { lut[Int($0)] }
     }
@@ -233,7 +239,8 @@ enum CardFingerprint {
             let d = (Double(fp[i]) - Double(table[offset + i])) / 255
             col += d * d
         }
-        return Double(ph) + Double(dh) * 0.7 + Double(ah) * 1.3 + col.squareRoot() * 60
+        let hashes: Double = Double(ph) + Double(dh) * 0.7 + Double(ah) * 1.3
+        return hashes + col.squareRoot() * 60
     }
 
     /// Checks this Swift port against card-index/vectors.json (made by the Python reference).

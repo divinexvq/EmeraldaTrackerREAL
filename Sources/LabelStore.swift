@@ -14,6 +14,18 @@ struct LabelSettings: Codable, Equatable {
     var lastSerialPort: String?
 }
 
+struct PriceLabelItem: Identifiable {
+    let id = UUID()
+    var title: String
+    var fields: LabelFields
+    var copies = 1
+}
+
+struct PriceLabelRequest: Identifiable {
+    let id = UUID()
+    var items: [PriceLabelItem]
+}
+
 @MainActor
 @Observable
 final class LabelStore {
@@ -26,6 +38,8 @@ final class LabelStore {
     private(set) var printing = false
     private(set) var info = ""
     private(set) var log: [String] = []
+    /// Price labels waiting for the print sheet (from Inventory, the inspector or Photo ID).
+    var request: PriceLabelRequest?
 
     private static let key = "Emeralda.labels"
 

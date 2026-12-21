@@ -4,8 +4,11 @@ struct RootView: View {
     @Environment(Library.self) private var library
     @Environment(Session.self) private var session
 
+    @State private var labelStore = LabelStore.shared
+
     var body: some View {
         @Bindable var session = session
+        @Bindable var labels = labelStore
         ZStack(alignment: .trailing) {
             HStack(spacing: 0) {
                 SidebarView()
@@ -97,6 +100,9 @@ struct RootView: View {
         .sheet(isPresented: $session.startShowSheet) {
             StartShowSheet()
         }
+        .sheet(item: $labels.request) { request in
+            PriceLabelSheet(request: request)
+        }
         .task {
             guard !CommandLine.arguments.contains("--self-check") else { return }
             await CurrencyStore.shared.refresh()
@@ -135,6 +141,10 @@ struct RootView: View {
             ShowsView()
         case .photo:
             PhotoIDView()
+        case .labels:
+            LabelsView()
+        case .listings:
+            ListingsView()
         }
     }
 
@@ -156,7 +166,7 @@ struct RootView: View {
             return session.selectedSaleID.flatMap { id in library.sales.first { $0.id == id } } != nil
         case .research:
             return session.selectedCard != nil
-        case .portfolio, .inventory, .shows, .photo:
+        case .portfolio, .inventory, .shows, .photo, .labels, .listings:
             return false
         }
     }

@@ -370,6 +370,8 @@ enum AppSection: String, CaseIterable, Identifiable {
     case shows
     case research
     case photo
+    case labels
+    case listings
 
     var id: String { rawValue }
 
@@ -381,6 +383,8 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .shows: "Shows"
         case .research: "Research"
         case .photo: "Photo ID"
+        case .labels: "Labels"
+        case .listings: "eBay"
         }
     }
 
@@ -392,6 +396,8 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .shows: "storefront"
         case .research: "magnifyingglass"
         case .photo: "camera.viewfinder"
+        case .labels: "tag"
+        case .listings: "bag"
         }
     }
 }

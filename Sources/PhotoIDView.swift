@@ -664,6 +664,9 @@ struct PhotoIDView: View {
     @Environment(Session.self) private var session
     @State private var store = CardScanStore.shared
     @State private var showingPhone = false
+    @State private var showingCamera = false
+    @State private var showingScanner = false
+    @State private var index = CardIndexStore.shared
     @State private var dropTargeted = false
     @State private var hasKey = ClaudeCardID.shared.hasKey
 
@@ -673,7 +676,20 @@ struct PhotoIDView: View {
                 .padding(.horizontal, 28)
                 .padding(.top, 26)
                 .padding(.bottom, 16)
-            if !hasKey {
+            if index.state == .loading || index.state == .failed {
+                HStack(spacing: 8) {
+                    if index.state == .loading { ProgressView().controlSize(.small) } else { Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.down) }
+                    Text(index.state == .loading ? index.message : "The offline card index couldn’t load: \(index.message)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                    if index.state == .failed {
+                        Button("Try again") { Task { await index.load(force: true) } }.buttonStyle(QuietButtonStyle())
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.bottom, 12)
+            }
+            if !hasKey && index.state == .failed {
                 keyBanner
                     .padding(.horizontal, 28)
                     .padding(.bottom, 14)
@@ -720,6 +736,13 @@ struct PhotoIDView: View {
         .sheet(isPresented: $showingPhone) {
             PhoneQRSheet { showingPhone = false }
         }
+        .sheet(isPresented: $showingCamera) {
+            CameraCaptureSheet { showingCamera = false }
+        }
+        .sheet(isPresented: $showingScanner) {
+            ScannerSheet { showingScanner = false }
+        }
+        .task { await CardIndexStore.shared.load() }
         .onAppear { hasKey = ClaudeCardID.shared.hasKey }
         .onReceive(NotificationCenter.default.publisher(for: .claudeKeyChanged)) { _ in
             hasKey = ClaudeCardID.shared.hasKey
@@ -732,7 +755,7 @@ struct PhotoIDView: View {
                 Text("Photo ID")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.text)
-                Text("Drop in photos of cards, binder pages or slabs. Claude reads every card, and each one is matched to its TCGplayer listing and price.")
+                Text("Drop in photos, use the camera or scan. Cards are recognised on this Mac against every card on TCGplayer; Claude helps with the hard ones.")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -755,6 +778,18 @@ struct PhotoIDView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
+            Button {
+                showingScanner = true
+            } label: {
+                Label("Scanner", systemImage: "scanner")
+            }
+            .buttonStyle(QuietButtonStyle())
+            Button {
+                showingCamera = true
+            } label: {
+                Label("Camera", systemImage: "camera")
+            }
+            .buttonStyle(QuietButtonStyle())
             Button {
                 showingPhone = true
             } label: {
@@ -1072,6 +1107,14 @@ private struct ScanPhotoDetail: View {
                             .foregroundStyle(photo.status.busy ? Theme.gold : Theme.muted)
                     }
                     Spacer()
+                    if !photo.status.busy, photo.method == .offline, ClaudeCardID.shared.hasKey {
+                        Button {
+                            store.askClaude(photo.id)
+                        } label: {
+                            Label("Ask Claude", systemImage: "sparkles")
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                    }
                     if !photo.status.busy {
                         Button {
                             store.retry(photo.id)
@@ -1079,6 +1122,29 @@ private struct ScanPhotoDetail: View {
                             Label("Identify again", systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(QuietButtonStyle())
+                    }
+                    if cards.contains(where: { $0.chosen != nil }) {
+                        Menu {
+                            Button("Print price labels…") {
+                                LabelStore.shared.request = PriceLabelRequest(items: cards.compactMap { card in
+                                    card.chosen.map { PriceLabelItem(title: "\($0.name) · \($0.set.name)", fields: LabelStore.fields(card: $0, variant: card.read.variantKey)) }
+                                })
+                            }
+                            Button("List all on eBay") {
+                                var added = 0
+                                for card in cards {
+                                    guard let chosen = card.chosen else { continue }
+                                    ListingStore.shared.add(card: chosen, variant: card.read.variantKey, condition: card.read.slab == .raw ? card.read.conditionEstimate.rawValue : nil, photoPaths: card.photoPaths)
+                                    store.mark(card.id, "ebay")
+                                    added += 1
+                                }
+                                session.showBanner("Added \(added) \(added == 1 ? "card" : "cards") to the eBay list.", sound: .coin)
+                            }
+                        } label: {
+                            Label("Labels & eBay", systemImage: "tag")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
                     }
                     if cards.count > 1 {
                         Button {
@@ -1234,6 +1300,14 @@ private struct ScanCardDetail: View {
                         Text("Your photo")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Theme.faint)
+                        if let back = scan.backCrop {
+                            Image(nsImage: back).resizable().scaledToFit().frame(width: 60, height: 84).clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                        if let path = scan.photoPaths.first {
+                            Button("Show scan") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                                .buttonStyle(.link)
+                                .font(.system(size: 11))
+                        }
                     }
                     Image(systemName: "arrow.right")
                         .font(.system(size: 16, weight: .bold))
@@ -1363,6 +1437,20 @@ private struct ScanCardDetail: View {
                 }
                 .buttonStyle(QuietButtonStyle())
                 Button {
+                    LabelStore.shared.request = PriceLabelRequest(items: [PriceLabelItem(title: "\(card.name) · \(card.set.name)", fields: LabelStore.fields(card: card, variant: selected))])
+                } label: {
+                    Label("Price label", systemImage: "printer")
+                }
+                .buttonStyle(QuietButtonStyle())
+                Button {
+                    ListingStore.shared.add(card: card, variant: selected, condition: read.slab == .raw ? read.conditionEstimate.rawValue : nil, photoPaths: scan.photoPaths)
+                    store.mark(scan.id, "ebay")
+                    session.showBanner("Added \(card.name) to the eBay list.", sound: .coin)
+                } label: {
+                    Label(scan.actions.contains("ebay") ? "On eBay list" : "List on eBay", systemImage: "bag")
+                }
+                .buttonStyle(QuietButtonStyle())
+                Button {
                     session.addToTrade(card)
                     store.mark(scan.id, "trade")
                 } label: {
@@ -1406,9 +1494,9 @@ private struct ScanCardDetail: View {
         ]
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Eyebrow(text: "What Claude read")
+                Eyebrow(text: (read.notes ?? "").hasPrefix("Recognised offline") ? "Recognised on this Mac" : "What Claude read")
                 Spacer()
-                Text(ClaudeCardID.shared.model.title.components(separatedBy: " — ").first ?? "")
+                Text((read.notes ?? "").hasPrefix("Recognised offline") ? "Offline" : ClaudeCardID.shared.model.title.components(separatedBy: " — ").first ?? "")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(Theme.faint)
             }
