@@ -233,6 +233,51 @@ async function uploadPhoto(file: string, userhash: string): Promise<string> {
   throw new Error(last || 'upload failed')
 }
 
+// MARK: Cropping scans
+
+export interface CropBox { left: number; top: number; right: number; bottom: number } // fractions of the picture to cut off each side
+
+/** Crops pictures in place. The first time a picture is cropped its original goes into an "Originals"
+ *  folder beside it, and every later crop starts from that original, so crops can be redone or undone. */
+async function cropImages(paths: string[], crop: CropBox): Promise<{ done: number; failed: string[] }> {
+  let done = 0
+  const failed: string[] = []
+  for (const file of paths) {
+    try {
+      const originals = path.join(path.dirname(file), 'Originals')
+      const original = path.join(originals, path.basename(file))
+      if (!existsSync(original)) {
+        await fs.mkdir(originals, { recursive: true })
+        await fs.copyFile(file, original)
+      }
+      const image = nativeImage.createFromPath(original)
+      if (image.isEmpty()) throw new Error('couldn’t open it')
+      const { width, height } = image.getSize()
+      const clamp = (v: number) => Math.max(0, Math.min(0.45, v || 0))
+      const x = Math.round(width * clamp(crop.left))
+      const y = Math.round(height * clamp(crop.top))
+      const w = Math.max(10, width - x - Math.round(width * clamp(crop.right)))
+      const h = Math.max(10, height - y - Math.round(height * clamp(crop.bottom)))
+      const cropped = image.crop({ x, y, width: w, height: h })
+      const ext = path.extname(file).toLowerCase()
+      await fs.writeFile(file, ext === '.png' ? cropped.toPNG() : cropped.toJPEG(92))
+      done++
+    } catch (error: any) {
+      failed.push(`${path.basename(file)}: ${error?.message ?? error}`)
+    }
+  }
+  return { done, failed }
+}
+
+async function restoreOriginals(paths: string[]): Promise<number> {
+  let n = 0
+  for (const file of paths) {
+    const original = path.join(path.dirname(file), 'Originals', path.basename(file))
+    if (existsSync(original)) { await fs.copyFile(original, file); n++ }
+  }
+  return n
+}
+
 // MARK: Registration
 
 let chosenPort = ''
@@ -271,6 +316,18 @@ export function registerExtras(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('scan', (_e, options) => scan(send, options))
   ipcMain.handle('stopScan', () => { scanning?.kill(); scanning = null })
   ipcMain.handle('uploadPhoto', (_e, file: string, userhash: string) => uploadPhoto(file, userhash))
+  ipcMain.handle('cropImages', (_e, paths: string[], crop: CropBox) => cropImages(paths, crop))
+  ipcMain.handle('restoreOriginals', (_e, paths: string[]) => restoreOriginals(paths))
+  ipcMain.handle('originalImage', async (_e, file: string) => {
+    const original = path.join(path.dirname(file), 'Originals', path.basename(file))
+    return readImageFile(existsSync(original) ? original : file)
+  })
+  ipcMain.handle('chooseImages', async (_e, folder: string) => {
+    const win = getWindow()
+    if (!win) return []
+    const result = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], defaultPath: folder || undefined, filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png'] }] })
+    return result.canceled ? [] : result.filePaths
+  })
   ipcMain.handle('fileExists', (_e, file: string) => existsSync(file))
   ipcMain.handle('chooseSerialPort', (_e, portName: string) => { chosenPort = portName })
   ipcMain.handle('readTextFile', async () => {

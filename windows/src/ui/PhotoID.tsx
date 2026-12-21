@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeftRight, Camera, ClipboardPaste, Download, ExternalLink, ImagePlus, KeyRound, Layers, Plus, Printer, RotateCcw, ScanLine, Search, ShoppingBag, Smartphone, Sparkles, Trash2, Video } from 'lucide-react'
+import { ArrowLeftRight, Camera, Crop, ClipboardPaste, Download, ExternalLink, ImagePlus, KeyRound, Layers, Plus, Printer, RotateCcw, ScanLine, Search, ShoppingBag, Smartphone, Sparkles, Trash2, Video } from 'lucide-react'
 import { bridge } from '../engine/bridge'
 import { cardSubtitle, conditionShort, priceMap, VariantName } from '../engine/models'
 import { chosenCard, claude, readCondition, readIsJapanese, readSlab, readVariantKey, ScanCard, scanPrice, scans, statusBusy, statusLabel } from '../engine/photoid'
@@ -10,7 +10,7 @@ import { CardThumb, EmptyState, Eyebrow, Modal, RemoteImage, Spinner, Tag, useSt
 import { cardFields } from '../engine/labelstore'
 import { listings } from '../engine/listings'
 import { cardIndex } from '../engine/recognizer'
-import { CameraSheet, ScannerSheet } from './Capture'
+import { CameraSheet, CropSheet, ScannerSheet, scannedPaths } from './Capture'
 import { PriceLabelSheet } from './Labels'
 
 function readFile(file: File): Promise<{ name: string; dataURL: string }> {
@@ -36,6 +36,7 @@ export function PhotoID() {
   const [phone, setPhone] = useState(false)
   const [camera, setCamera] = useState(false)
   const [scanning, setScanning] = useState(false)
+  const [cropping, setCropping] = useState(false)
   useEffect(() => { cardIndex.load() }, [])
 
   useEffect(() => {
@@ -69,6 +70,7 @@ export function PhotoID() {
         <div className="row wrap">
           {scans.photos.length > 0 && <button className="btn no-drag" onClick={async () => { if (await bridge.saveText('Photo ID.csv', scans.spreadsheet())) session.showBanner('Saved the spreadsheet.', false, 'success') }}><Download size={14} /> Export CSV</button>}
           {scans.photos.length > 0 && <button className="btn no-drag" disabled={scans.photos.every((p) => statusBusy(p.status))} onClick={() => scans.clear()}><Trash2 size={14} /> Clear</button>}
+          {scans.allCards.some((c) => c.photoPaths.length) && <button className="btn no-drag" onClick={() => setCropping(true)}><Crop size={14} /> Crop scans</button>}
           <button className="btn no-drag" onClick={() => setScanning(true)}><ScanLine size={14} /> Scanner</button>
           <button className="btn no-drag" onClick={() => setCamera(true)}><Video size={14} /> Camera</button>
           <button className="btn no-drag" onClick={() => setPhone(true)}><Smartphone size={14} /> From phone</button>
@@ -158,6 +160,7 @@ export function PhotoID() {
       {phone && <PhoneSheet onClose={() => setPhone(false)} />}
       {camera && <CameraSheet onClose={() => setCamera(false)} />}
       {scanning && <ScannerSheet onClose={() => setScanning(false)} />}
+      {cropping && <CropSheet paths={scannedPaths()} onClose={() => setCropping(false)} />}
     </div>
   )
 }

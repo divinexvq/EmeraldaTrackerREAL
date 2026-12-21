@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from 'electron'
 import { spawn } from 'node:child_process'
-import { createWriteStream, existsSync, promises as fs } from 'node:fs'
+import { createWriteStream, existsSync, promises as fs, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -390,13 +390,44 @@ async function checkForUpdates(userInitiated: boolean) {
 function installUpdate() {
   if (!stagedInstaller || !existsSync(stagedInstaller)) return publish({ state: 'failed', message: 'The downloaded update is gone. Check for updates again.' })
   publish({ state: 'installing' })
-  // Runs the installer silently once this app has quit, then opens the new version.
-  const script = `ping -n 3 127.0.0.1 >nul & "${stagedInstaller}" /S & start "" "${process.execPath}"`
-  const child = spawn('cmd.exe', ['/d', '/s', '/c', script], { detached: true, stdio: 'ignore', windowsHide: true })
+  // A small batch file does the swap: it waits until every Emeralda Tracker window has closed (the installer
+  // refuses to replace a running app), installs silently, then opens the new version. Writing it to a file
+  // avoids cmd.exe mangling quoted paths, which made earlier updates fail with an error beep.
+  const exe = path.basename(process.execPath)
+  const log = path.join(app.getPath('userData'), 'update.log')
+  const script = path.join(app.getPath('temp'), 'EmeraldaTracker-update.cmd')
+  const lines = [
+    '@echo off',
+    `echo %date% %time% installing ${path.basename(stagedInstaller)} > "${log}"`,
+    'set /a tries=0',
+    ':wait',
+    `tasklist /FI "IMAGENAME eq ${exe}" 2>nul | find /I "${exe}" >nul`,
+    'if errorlevel 1 goto install',
+    'set /a tries+=1',
+    `if %tries% geq 20 taskkill /F /IM "${exe}" >> "${log}" 2>&1`,
+    'if %tries% geq 25 goto install',
+    'timeout /t 1 /nobreak >nul',
+    'goto wait',
+    ':install',
+    'timeout /t 1 /nobreak >nul',
+    `"${stagedInstaller}" /S >> "${log}" 2>&1`,
+    `echo installer exit code %errorlevel% >> "${log}"`,
+    `if exist "${process.execPath}" start "" "${process.execPath}"`,
+    `del "%~f0"`
+  ]
+  try {
+    writeFileSync(script, lines.join('\r\n') + '\r\n', 'utf8')
+  } catch (error: any) {
+    return publish({ state: 'failed', message: `Couldn’t prepare the update: ${error?.message ?? error}` })
+  }
+  const child = spawn('cmd.exe', ['/d', '/c', script], { detached: true, stdio: 'ignore', windowsHide: true, cwd: app.getPath('temp') })
   child.unref()
   setTimeout(() => {
     quitting = true
+    phoneServer?.close()
+    for (const w of BrowserWindow.getAllWindows()) w.destroy()
     app.quit()
+    setTimeout(() => app.exit(0), 2000)
   }, 300)
   return updateStatus
 }

@@ -80,6 +80,10 @@ export interface Bridge {
   onScanPage(callback: (page: { path: string; dataURL: string }) => void): void
   uploadPhoto(path: string, userhash: string): Promise<string>
   fileExists(path: string): Promise<boolean>
+  cropImages(paths: string[], crop: { left: number; top: number; right: number; bottom: number }): Promise<{ done: number; failed: string[] }>
+  restoreOriginals(paths: string[]): Promise<number>
+  originalImage(path: string): Promise<string>
+  chooseImages(folder: string): Promise<string[]>
   chooseSerialPort(portName: string): Promise<void>
   readTextFile(): Promise<string | null>
   pathForFile(file: File): string
@@ -148,6 +152,10 @@ function browserBridge(): Bridge {
     onScanPage() {},
     async uploadPhoto() { throw new Error('Needs the Windows app.') },
     async fileExists() { return false },
+    async cropImages() { return { done: 0, failed: [] } },
+    async restoreOriginals() { return 0 },
+    async originalImage() { return '' },
+    async chooseImages() { return [] },
     async chooseSerialPort() {},
     async readTextFile() { return null },
     pathForFile() { return '' },
