@@ -558,7 +558,7 @@ class ScanStore extends Observable {
     this.patch(id, { cardIDs: ids, status: { kind: 'matching' }, notes: fronts.length < found.length ? `${found.length - fronts.length} card ${found.length - fronts.length === 1 ? 'back' : 'backs'} skipped.` : undefined })
     if (ids.length === 1 && this.selection && 'photo' in this.selection && this.selection.photo === id) this.selection = { card: ids[0] }
     await Promise.all(ids.map((cardID) => this.matchOffline(cardID)))
-    await this.saveScanCrops(id)
+    await this.saveCardPhotos(id)
     this.patch(id, { status: { kind: 'done' } })
     sound.play('success')
     return true
@@ -573,6 +573,23 @@ class ScanStore extends Observable {
     const candidates = found.filter((c): c is RemoteCard => !!c)
     if (!candidates.length) { await this.match(cardID); return }
     this.patchCard(cardID, { candidates, chosenID: candidates[0].id, matching: false })
+  }
+
+  /** Keeps a picture file of every card found, so it can go with the card to the bundle, inventory and eBay.
+   *  Scans are saved in the scan folder; camera and dropped photos in Pictures\\Emeralda Tracker. */
+  private async saveCardPhotos(photoID: string) {
+    const photo = this.photos.find((p) => p.id === photoID)
+    if (!photo) return
+    if (photo.scan && photo.full) return this.saveScanCrops(photoID)
+    for (const cardID of photo.cardIDs) {
+      const card = this.cards.get(cardID)
+      if (!card?.crop || card.photoPaths.length) continue
+      const chosen = chosenCard(card)
+      try {
+        const path = await bridge.savePhoto(card.crop, `${chosen?.name ?? card.read.name} - ${chosen?.set.name ?? card.read.set_name ?? ''} ${card.read.number ?? ''}`.trim())
+        if (path) this.patchCard(cardID, { photoPaths: [path] })
+      } catch {}
+    }
   }
 
   /** Scans: each card cut out with a border of the scanner's backing, saved under its name (Card Identifier style). */
@@ -640,6 +657,10 @@ class ScanStore extends Observable {
           saved++
         }
         this.patchCard(front.id, { backCrop: crop, photoPaths: paths })
+        // The front may already be in the bundle: give that line the back photo too.
+        if (front.photoPaths[0]) for (const line of session.bundleLines) {
+          if (line.photoPaths?.[0] === front.photoPaths[0]) session.updateBundleLine(line.id, (l) => ({ ...l, photoPaths: paths }))
+        }
       }
       this.patch(fronts.id, { pairedWith: photo.id })
       this.patch(photo.id, { savedPaths: backPaths })
@@ -672,6 +693,7 @@ class ScanStore extends Observable {
       this.patch(id, { notes: result.photoNotes, tokens: result.tokens, cardIDs: ids, status: { kind: 'matching' } })
       if (ids.length === 1 && this.selection && 'photo' in this.selection && this.selection.photo === id) this.selection = { card: ids[0] }
       await Promise.all(ids.map((cardID) => this.match(cardID)))
+      await this.saveCardPhotos(id)
       this.patch(id, { status: { kind: 'done' } })
       sound.play('success')
     } catch (error: any) {

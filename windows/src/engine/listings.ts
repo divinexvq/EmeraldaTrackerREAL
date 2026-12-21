@@ -32,6 +32,19 @@ export interface ListingDraft {
 const KEY = 'Emeralda.ebayDrafts'
 const PHOTO_KEY = 'Emeralda.lotPhotos'
 const USERHASH = 'catbox-userhash'
+const HOSTED_KEY = 'Emeralda.hostedPhotos'
+
+/** Photo files already uploaded, and their links, so a photo is only uploaded once. */
+const hosted = {
+  all(): Record<string, string> {
+    try { return JSON.parse(localStorage.getItem(HOSTED_KEY) ?? '{}') } catch { return {} }
+  },
+  set(path: string, url: string) {
+    const all = hosted.all()
+    all[path] = url
+    try { localStorage.setItem(HOSTED_KEY, JSON.stringify(all)) } catch {}
+  }
+}
 
 /** Photo files on this PC for inventory lots (front, back…). Only the uploaded URLs travel with the lot. */
 export const lotPhotos = {
@@ -128,21 +141,34 @@ class ListingStore extends Observable {
     try {
       const hash = await this.userhash()
       const items: ListingItem[] = []
-      const paths = this.options.uploadPhotos ? [...new Set(this.drafts.flatMap((d) => d.photoPaths))] : []
-      const urls = new Map<string, string>()
+      const urls = new Map<string, string>(Object.entries(hosted.all()))
+      // Every photo eBay needs has to be on the web: upload the ones that aren't yet.
+      const wanted = [...new Set(this.drafts.flatMap((d) => d.photoPaths))].filter((p) => !urls.has(p))
+      const paths: string[] = []
+      for (const p of wanted) {
+        if (await bridge.fileExists(p)) paths.push(p)
+        else problems.push(`${p.split(/[\\/]/).pop()}: the photo file is gone`)
+      }
+      if (paths.length && !this.options.uploadPhotos) problems.push(`${paths.length} ${paths.length === 1 ? 'photo wasn’t' : 'photos weren’t'} uploaded (photo upload is off), so eBay can’t use them`)
+      const queue = this.options.uploadPhotos ? [...paths] : []
+      const count = queue.length
       let done = 0
-      const queue = [...paths]
       const worker = async () => {
         for (let path = queue.shift(); path; path = queue.shift()) {
-          this.progress = `Uploading photos ${done + 1} of ${paths.length}…`
+          this.progress = `Uploading photos ${done + 1} of ${count}…`
           this.changed()
-          try { urls.set(path, await bridge.uploadPhoto(path, hash)) } catch (error: any) { problems.push(`${path.split(/[\\/]/).pop()}: ${error?.message ?? error}`) }
+          try {
+            const url = await bridge.uploadPhoto(path, hash)
+            if (!/^https:\/\//.test(url)) throw new Error('the upload didn’t return a link')
+            urls.set(path, url)
+            hosted.set(path, url)
+          } catch (error: any) { problems.push(`${path.split(/[\\/]/).pop()}: ${error?.message ?? error}`) }
           done++
         }
       }
       await Promise.all([worker(), worker(), worker()])
       for (const d of this.drafts) {
-        const photos = [...d.photoURLs, ...d.photoPaths.map((p) => urls.get(p)).filter((u): u is string => !!u)]
+        const photos = [...new Set([...d.photoPaths.map((p) => urls.get(p)).filter((u): u is string => !!u), ...d.photoURLs])].slice(0, 24)
         if (d.price === undefined) { problems.push(`${d.name}: no price, left out`); continue }
         items.push({ name: d.name, set: d.set, number: d.number, rarity: d.rarity, year: d.year, japanese: d.japanese, variant: d.variant, price: d.price, quantity: d.quantity, condition: d.condition, photos, sku: d.lotID ? lotSKU({ id: d.lotID }) : undefined })
         // Keep hosted photo URLs with the lot so every device (and the next export) has them.

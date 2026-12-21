@@ -4,6 +4,7 @@ import { allocate, percentOf, Share } from '../engine/math'
 import { cardSubtitle, conditionPrice, priceMap, resolveCondition, resolveGrade, SLAB_GRADES, SlabGrade, VariantName, CardCondition, NEAR_MINT, storedCondition } from '../engine/models'
 import { BundleLine, publishedMarket, session, TradeLine, TradeOffer } from '../engine/session'
 import { cardFields, labels, lotFields } from '../engine/labelstore'
+import { lotPhotos } from '../engine/listings'
 import { Money, settings } from '../engine/settings'
 import { sound } from '../engine/sound'
 import { isoDate } from '../engine/util'
@@ -216,6 +217,8 @@ export function BundleColumn() {
     const message = library.addBundle(lines, destination, acquiredAt)
     if (!message) return
     const added = library.lots.filter((l) => !before.has(l.id))
+    // Lots are added in the bundle's order: keep each scanned card's photos with its lot for eBay.
+    session.bundleLines.forEach((line, i) => { if (line.photoPaths?.length && added[i]) lotPhotos.set(added[i].id, line.photoPaths) })
     session.closeBundle()
     session.showBanner(message, false, 'coin')
     // The new cards now have SKUs: open the print window straight away if asked.

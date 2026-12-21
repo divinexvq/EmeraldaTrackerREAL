@@ -11,7 +11,7 @@ import { newID, Observable, plural } from './util'
 
 export interface SearchSuggestion { kind: 'pokemon' | 'set' | 'owned' | 'recent'; title: string; detail: string }
 
-export interface BundleLine { id: string; card: RemoteCard; variant: string; quantity: number; estimate?: number; condition?: string; grade?: string }
+export interface BundleLine { id: string; card: RemoteCard; variant: string; quantity: number; estimate?: number; condition?: string; grade?: string; photoPaths?: string[] }
 export interface TradeLine { id: string; card: RemoteCard; variant: string; quantity: number; estimate?: number; condition?: string }
 export interface TradeOffer { id: string; quantity: number; estimate?: number }
 
@@ -299,13 +299,14 @@ export class Session extends Observable {
     if (notify) this.changed()
   }
 
-  addToBundle(card: RemoteCard, variant?: string, market?: number, extras: { condition?: string; grade?: string } = {}) {
+  addToBundle(card: RemoteCard, variant?: string, market?: number, extras: { condition?: string; grade?: string; photoPaths?: string[] } = {}) {
     this.detailCache.set(card.id, card)
     this.bundleOpen = true
     if (this.tradeOpen) this.closeTrade(false)
     if (this.section !== 'photo') this.section = 'research'
     const chosen = variant ?? VariantName.defaultFor(card)
-    const index = this.bundleLines.findIndex((l) => l.card.id === card.id && l.variant === chosen)
+    // A scanned card keeps its own line (and its own photos): it's that copy, not just another of the same card.
+    const index = extras.photoPaths?.length ? -1 : this.bundleLines.findIndex((l) => l.card.id === card.id && l.variant === chosen && !l.photoPaths?.length)
     if (index >= 0) {
       const line = { ...this.bundleLines[index], quantity: Math.min(500, this.bundleLines[index].quantity + 1) }
       if (line.estimate === undefined && market && market > 0) line.estimate = market
