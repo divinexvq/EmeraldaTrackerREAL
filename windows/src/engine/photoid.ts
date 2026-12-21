@@ -2,6 +2,7 @@ import { bridge } from './bridge'
 import { coreName } from './catalog'
 import { bestPrice, CardCondition, priceMap, RemoteCard, SlabGrade, VariantName, SLAB_GRADES } from './models'
 import { scanner } from './scanner'
+import { session } from './session'
 import { settings } from './settings'
 import { sound } from './sound'
 import { cardByID, search, standardOptions } from './tcgplayer'
@@ -278,6 +279,7 @@ export interface ScanCard {
   corners?: Quad
   photoPaths: string[]
   backCrop?: string
+  asking?: boolean
 }
 
 export const chosenCard = (card: ScanCard) => card.candidates.find((c) => c.id === card.chosenID)
@@ -681,6 +683,41 @@ class ScanStore extends Observable {
   /** Asks Claude about one photo whatever the offline recognizer thought. */
   askClaude(id: string) {
     this.retry(id, 'claude')
+  }
+
+  /** Re-identifies one card with Claude, from its own picture (cut out of the photo or scan at full size).
+   *  Claude's reading replaces the offline one, and the card is matched on TCGplayer again. */
+  async askClaudeForCard(cardID: string) {
+    const card = this.cards.get(cardID)
+    const photo = card && this.photos.find((p) => p.id === card.photoID)
+    if (!card || !photo || card.asking) return
+    if (!claude.hasKey) {
+      session.showBanner('Add a Claude API key in Settings → Photo ID to ask Claude.', true)
+      return
+    }
+    this.patchCard(cardID, { asking: true })
+    try {
+      const image = await loadImage(photo.full ?? photo.source)
+      const box = card.read.bounding_box
+      const picture = (box && crop(image, box)) ?? card.crop ?? photo.source
+      const sized = scaled(await loadImage(picture), 1568, 0.92)
+      const result = await claude.identify(sized.split(',')[1])
+      const read = result.cards[0]
+      if (!read) {
+        session.showBanner(result.photoNotes ? `Claude couldn’t read it: ${result.photoNotes}` : 'Claude didn’t find a card in that picture.', true)
+        return
+      }
+      this.patch(photo.id, { tokens: photo.tokens + result.tokens })
+      // Keep where the card sits in the photo; take everything else from Claude.
+      this.patchCard(cardID, { read: { ...read, bounding_box: card.read.bounding_box, notes: read.notes ? `Read by Claude. ${read.notes}` : 'Read by Claude.' }, matches: undefined, candidates: [], chosenID: undefined })
+      await this.match(cardID)
+      sound.play('success')
+    } catch (error: any) {
+      session.showBanner(`Claude: ${error?.message ?? error}`, true)
+      sound.play('error')
+    } finally {
+      this.patchCard(cardID, { asking: false })
+    }
   }
 
   async match(cardID: string, override?: string) {

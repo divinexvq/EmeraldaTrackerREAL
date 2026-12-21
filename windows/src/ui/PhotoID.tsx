@@ -261,7 +261,12 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
           <div className="field"><Search size={14} className="faint" /><input placeholder="Search TCGplayer for the right card" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && query.trim() && scans.match(card.id, query)} /></div>
         </div>
         <div className="card col" style={{ gap: 6 }}>
-          <Eyebrow>{card.matches ? 'Recognised on this PC' : 'What Claude read'}</Eyebrow>
+          <div className="row spread">
+            <Eyebrow>{card.matches ? 'Recognised on this PC' : 'What Claude read'}</Eyebrow>
+            <button className="btn small no-drag" disabled={card.asking || card.matching} title={claude.hasKey ? 'Send just this card’s picture to Claude and match its answer on TCGplayer' : 'Needs a Claude API key (Settings → Photo ID)'} onClick={() => scans.askClaudeForCard(card.id)}>
+              {card.asking ? <Spinner size={12} /> : <Sparkles size={13} />} {card.asking ? 'Asking Claude…' : card.matches ? 'Ask Claude instead' : 'Ask Claude again'}
+            </button>
+          </div>
           {[
             ['Name', read.name + (read.name_printed ? ` (${read.name_printed})` : '')],
             ['Number', read.number],
