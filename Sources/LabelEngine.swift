@@ -637,7 +637,7 @@ final class LabelPrinter {
     }
 
     /// Checks the Swift label code against the Card Identifier (barcodes and raster bytes).
-    static func selfCheck() -> String? {
+    nonisolated static func selfCheck() -> String? {
         guard Barcodes.encode("EAN13", "930012345678")?.modules == "10101111010100111010011100110010011011011110101010101110010011101010000100010010010001010000101" else { return "EAN-13 barcode differs" }
         guard let c = Barcodes.encode("CODE128", "12345678"), c.modules.hasPrefix("11010011100") else { return "Code 128 barcode differs" }
         var r = RenderedLabel(width: 20, height: 96, bits: [UInt8](repeating: 0, count: 20 * 96), boxes: [:])
