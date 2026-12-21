@@ -86,6 +86,12 @@ export interface Bridge {
   originalImage(path: string): Promise<string>
   chooseImages(folder: string): Promise<string[]>
   chooseSerialPort(portName: string): Promise<void>
+  serialPorts(): Promise<{ path: string; description: string }[]>
+  serialOpen(path: string): Promise<void>
+  serialWrite(data: Uint8Array): Promise<void>
+  serialClose(): Promise<void>
+  onSerialData(callback: (text: string) => void): void
+  onSerialClosed(callback: () => void): void
   readTextFile(): Promise<string | null>
   pathForFile(file: File): string
   onSerialChanged(callback: () => void): void
@@ -159,6 +165,12 @@ function browserBridge(): Bridge {
     async originalImage() { return '' },
     async chooseImages() { return [] },
     async chooseSerialPort() {},
+    async serialPorts() { return [] },
+    async serialOpen() { throw new Error('The printer needs the Windows app.') },
+    async serialWrite() {},
+    async serialClose() {},
+    onSerialData() {},
+    onSerialClosed() {},
     async readTextFile() { return null },
     pathForFile() { return '' },
     onSerialChanged() {}

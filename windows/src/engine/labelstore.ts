@@ -117,20 +117,38 @@ class LabelStore extends Observable {
 
   get connected() { return !!this.printer }
 
+  ports: { path: string; description: string }[] = []
+  private watching = false
+
+  /** COM ports, like the Card Identifier's list (the printer is usually “Standard Serial over Bluetooth link”). */
+  async refreshPorts() {
+    try { this.ports = await bridge.serialPorts() } catch { this.ports = [] }
+    if (!this.settings.port || !this.ports.some((p) => p.path === this.settings.port)) {
+      const pick = this.ports.find((p) => /bluetooth/i.test(p.description)) ?? this.ports[0]
+      if (pick && !this.settings.port) this.update((s) => { s.port = pick.path })
+    }
+    this.changed()
+  }
+
   async connect(portName?: string) {
     if (this.connecting) return
     this.connecting = true
     this.changed()
     try {
       await this.disconnect()
-      if (portName !== undefined) await bridge.chooseSerialPort(portName)
-      const transport = await openSerialPrinter()
+      const path = (portName ?? this.settings.port).trim()
+      if (!path) throw new Error('Choose the printer’s COM port first. Pair the printer in Windows Bluetooth settings if it isn’t listed.')
+      const transport = await openSerialPrinter(path)
+      if (!this.watching) {
+        this.watching = true
+        bridge.onSerialClosed(() => { if (this.printer) { this.printer = undefined; this.info = ''; this.note('The printer disconnected.'); this.changed() } })
+      }
       this.printer = new LabelPrinter(transport, (t) => this.note(t), (t) => { this.info = t; this.changed() })
       await this.printer.hello()
       this.note('Connected to the label printer.')
     } catch (error: any) {
       this.printer = undefined
-      const message = error?.name === 'NotFoundError' ? 'No printer port was found. Pair the printer in Windows Bluetooth settings first.' : error?.message ?? String(error)
+      const message = error?.message ?? String(error)
       this.note(message)
       throw new Error(message)
     } finally {

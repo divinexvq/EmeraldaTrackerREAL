@@ -236,20 +236,24 @@ function ItemEditor({ item, onChange, onDelete, onDuplicate }: { item: LabelItem
 
 export function PrinterPill() {
   useStores(labels)
-  const [port, setPort] = useState(labels.settings.port)
+  useEffect(() => { labels.refreshPorts() }, [])
+  const options = labels.ports.map((p) => ({ id: p.path, title: `${p.path} – ${p.description}` }))
+  if (labels.settings.port && !labels.ports.some((p) => p.path === labels.settings.port)) options.unshift({ id: labels.settings.port, title: `${labels.settings.port} (not found)` })
   return (
     <div className="row" style={{ gap: 6 }}>
       {labels.connected ? (
         <>
-          <span className="chip" title={labels.info || 'Connected'}><Bluetooth size={12} className="gold" /> Printer connected{labels.info ? ` · ${labels.info.split(' · ')[0]}` : ''}</span>
+          <span className="chip" title={labels.info || 'Connected'}><Bluetooth size={12} className="gold" /> {labels.settings.port}{labels.info ? ` · ${labels.info.split(' · ')[0]}` : ' · connected'}</span>
           <button className="btn small no-drag" onClick={() => labels.disconnect()}><Unplug size={13} /> Disconnect</button>
         </>
       ) : (
         <>
-          <div className="field" style={{ width: 110 }} title="The printer's Bluetooth COM port (Windows Settings → Bluetooth → More Bluetooth settings → COM Ports). Leave blank to pick the Bluetooth port automatically."><input placeholder="COM port" value={port} onChange={(e) => setPort(e.target.value.toUpperCase())} /></div>
-          <button className="btn small gold no-drag" disabled={labels.connecting} onClick={async () => {
-            labels.update((s) => { s.port = port.trim() })
-            try { await labels.connect(port.trim()); sound.play('success') } catch (error: any) { session.showBanner(error?.message ?? String(error), true) }
+          {options.length
+            ? <Select value={labels.settings.port} onChange={(v) => labels.update((s) => { s.port = v })} options={options} style={{ maxWidth: 260 }} />
+            : <span className="small faint" title="Pair the printer in Windows Settings → Bluetooth & devices, then press ↻">No COM ports found</span>}
+          <button className="icon-btn no-drag" title="Look for COM ports again" onClick={() => labels.refreshPorts()}>↻</button>
+          <button className="btn small gold no-drag" disabled={labels.connecting || !labels.settings.port} onClick={async () => {
+            try { await labels.connect(); sound.play('success') } catch (error: any) { session.showBanner(error?.message ?? String(error), true) }
           }}>{labels.connecting ? <Spinner size={12} /> : <BluetoothOff size={13} />} Connect printer</button>
         </>
       )}

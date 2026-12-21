@@ -427,41 +427,21 @@ export class LabelPrinter {
   close() { return this.transport.close() }
 }
 
-/** Web Serial transport (the printer's Bluetooth "Standard Serial over Bluetooth link" COM port). */
-export async function openSerialPrinter(): Promise<PrinterTransport> {
-  const serial = (navigator as any).serial
-  if (!serial) throw new Error('This window has no serial port access.')
-  const port = await serial.requestPort()
-  await port.open({ baudRate: 115200 })
-  const writer = port.writable.getWriter()
-  const listeners: ((text: string) => void)[] = []
-  let reader: any = null
-  let open = true
-  ;(async () => {
-    while (open && port.readable) {
-      reader = port.readable.getReader()
-      try {
-        for (;;) {
-          const { value, done } = await reader.read()
-          if (done) break
-          const text = String.fromCharCode(...value)
-          listeners.forEach((l) => l(text))
-        }
-      } catch {
-        break
-      } finally {
-        reader.releaseLock()
-      }
-    }
-  })()
+/** The printer's COM port, opened by the app itself at 115200 baud, as the Card Identifier does. */
+let serialListening = false
+const serialListeners: ((text: string) => void)[] = []
+
+export async function openSerialPrinter(path: string): Promise<PrinterTransport> {
+  const { bridge } = await import('./bridge')
+  if (!serialListening) {
+    serialListening = true
+    bridge.onSerialData((text) => serialListeners.forEach((l) => l(text)))
+  }
+  serialListeners.length = 0
+  await bridge.serialOpen(path)
   return {
-    write: (data) => writer.write(data),
-    onData: (cb) => { listeners.push(cb) },
-    async close() {
-      open = false
-      try { await reader?.cancel() } catch {}
-      try { writer.releaseLock() } catch {}
-      try { await port.close() } catch {}
-    }
+    write: (data) => bridge.serialWrite(data),
+    onData: (cb) => { serialListeners.push(cb) },
+    async close() { serialListeners.length = 0; await bridge.serialClose() }
   }
 }

@@ -8,6 +8,8 @@ files:
   - dist/**
   - dist-electron/**
   - package.json
+asarUnpack:
+  - node_modules/@serialport/**
 extraResources:
   - from: resources/wia-bridge.ps1
     to: wia-bridge.ps1

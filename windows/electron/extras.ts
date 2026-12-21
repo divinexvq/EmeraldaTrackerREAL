@@ -278,6 +278,47 @@ async function restoreOriginals(paths: string[]): Promise<number> {
   return n
 }
 
+// MARK: Label printer serial port (the same way the Card Identifier talks to it with pyserial)
+
+let printerPort: any = null
+
+async function serialPorts(): Promise<{ path: string; description: string }[]> {
+  const { SerialPort } = require('serialport') as typeof import('serialport')
+  const list = await SerialPort.list()
+  return list.map((p: any) => ({ path: p.path, description: [p.friendlyName, p.manufacturer].filter(Boolean).join(' · ') || p.path }))
+}
+
+async function serialOpen(path: string, send: (channel: string, payload: unknown) => void) {
+  await serialClose()
+  const { SerialPort } = require('serialport') as typeof import('serialport')
+  await new Promise<void>((resolve, reject) => {
+    const port = new SerialPort({ path, baudRate: 115200, autoOpen: false })
+    port.open((error: Error | null) => {
+      if (error) return reject(new Error(`Couldn’t open ${path}: ${error.message}`))
+      printerPort = port
+      // pyserial raises DTR and RTS when it opens a port; do the same.
+      port.set({ dtr: true, rts: true }, () => undefined)
+      port.on('data', (data: Buffer) => send('serialData', data.toString('latin1')))
+      port.on('close', () => { if (printerPort === port) { printerPort = null; send('serialClosed', path) } })
+      port.on('error', (e: Error) => send('serialData', `\nerr: ${e.message}\n`))
+      resolve()
+    })
+  })
+}
+
+async function serialWrite(data: Uint8Array) {
+  const port = printerPort
+  if (!port) throw new Error('The printer isn’t connected.')
+  await new Promise<void>((resolve, reject) => port.write(Buffer.from(data), (e: Error | null) => (e ? reject(e) : resolve())))
+  await new Promise<void>((resolve, reject) => port.drain((e: Error | null) => (e ? reject(e) : resolve())))
+}
+
+async function serialClose() {
+  const port = printerPort
+  printerPort = null
+  if (port?.isOpen) await new Promise<void>((resolve) => port.close(() => resolve()))
+}
+
 // MARK: Registration
 
 let chosenPort = ''
@@ -334,6 +375,10 @@ export function registerExtras(getWindow: () => BrowserWindow | null) {
   })
   ipcMain.handle('fileExists', (_e, file: string) => existsSync(file))
   ipcMain.handle('chooseSerialPort', (_e, portName: string) => { chosenPort = portName })
+  ipcMain.handle('serialPorts', () => serialPorts())
+  ipcMain.handle('serialOpen', (_e, path: string) => serialOpen(path, send))
+  ipcMain.handle('serialWrite', (_e, data: Uint8Array) => serialWrite(data))
+  ipcMain.handle('serialClose', () => serialClose())
   ipcMain.handle('readTextFile', async () => {
     const win = getWindow()
     if (!win) return null

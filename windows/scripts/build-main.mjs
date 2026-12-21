@@ -6,7 +6,7 @@ await build({
   platform: 'node',
   target: 'node20',
   format: 'cjs',
-  external: ['electron'],
+  external: ['electron', 'serialport', '@serialport/*'],
   outdir: 'dist-electron',
   define: { __BUILD_NUMBER__: String(number) },
   logLevel: 'info'
