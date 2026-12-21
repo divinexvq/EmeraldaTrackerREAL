@@ -437,6 +437,23 @@ export class Library extends Observable {
     return `Removed ${removed} × ${lot.name} without a sale`
   }
 
+  /** Removes whole lots without recording sales (lost, given away, or added by mistake). */
+  removeLots(ids: string[]): string | undefined {
+    let lots = 0
+    let units = 0
+    for (const id of ids) {
+      const index = this.lots.findIndex((l) => l.id === id)
+      if (index < 0) continue
+      units += this.lots[index].quantity
+      this.takeFromLot(index, this.lots[index].quantity)
+      lots++
+    }
+    if (!lots) return undefined
+    this.recordSnapshot()
+    this.save()
+    return `Removed ${units} ${units === 1 ? 'card' : 'cards'} (${lots} ${lots === 1 ? 'lot' : 'lots'}) without a sale`
+  }
+
   undoSale(id: string): string | undefined {
     const sale = this.sales.find((s) => s.id === id)
     if (!sale) return undefined

@@ -10,6 +10,7 @@ struct InventoryView: View {
     @State private var selectingBundle = false
     @State private var bundleIDs: Set<UUID> = []
     @State private var sellingBundle = false
+    @State private var removingChosen = false
     @State private var store = PriceHistoryStore.shared
     @State private var contentWidth: CGFloat = 1200
 
@@ -19,6 +20,11 @@ struct InventoryView: View {
     private var showsList: Bool { contentWidth >= 1010 }
     private var showsPaid: Bool { contentWidth >= 850 }
     private var showsGain: Bool { contentWidth >= 720 }
+
+    private var removeTitle: String {
+        let units = library.lots.filter { bundleIDs.contains($0.id) }.reduce(0) { $0 + $1.quantity }
+        return "Remove \(units) \(units == 1 ? "card" : "cards") without selling?"
+    }
 
     var body: some View {
         @Bindable var session = session
@@ -82,6 +88,9 @@ struct InventoryView: View {
                         }
                         .buttonStyle(QuietButtonStyle())
                         .disabled(bundleIDs.isEmpty)
+                        Button("Remove") { removingChosen = true }
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(bundleIDs.isEmpty)
                         Button("Sell as bundle") { sellingBundle = true }
                             .buttonStyle(GoldButtonStyle(enabled: bundleIDs.count >= 2))
                             .disabled(bundleIDs.count < 2)
@@ -278,6 +287,19 @@ struct InventoryView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Cards in this collection are removed from inventory. This is not a sale. Sales history stays as it is.")
+        }
+        .alert(removeTitle, isPresented: $removingChosen) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) {
+                if let message = library.removeLots(ids: bundleIDs) {
+                    SoundFX.shared.play(.whoosh)
+                    session.showBanner(message)
+                }
+                bundleIDs.removeAll()
+                selectingBundle = false
+            }
+        } message: {
+            Text("They’ll be taken out of your inventory. No sales are recorded, so they won’t count towards revenue or profit. Use this for cards that were lost, given away or added by mistake.")
         }
         .sheet(isPresented: $sellingBundle) {
             SellBundleSheet(lotIDs: Array(bundleIDs), lots: library.lots) {

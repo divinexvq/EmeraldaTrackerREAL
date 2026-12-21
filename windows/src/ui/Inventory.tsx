@@ -20,6 +20,7 @@ export function Inventory() {
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [sellingBundle, setSellingBundle] = useState(false)
   const [labelLots, setLabelLots] = useState<Lot[] | null>(null)
+  const [removingChosen, setRemovingChosen] = useState(false)
   const [dialog, setDialog] = useState<'create' | 'rename' | 'delete' | null>(null)
   const [name, setName] = useState('')
   const [width, setWidth] = useState(1200)
@@ -99,6 +100,7 @@ export function Inventory() {
                   sound.play('coin')
                   session.showBanner(`Added ${lots.length} ${plural(lots.length, 'card', 'cards')} to the eBay list.`, false, 'coin')
                 }}>List on eBay</button>
+                <button className="btn small danger no-drag" disabled={!chosen.size} onClick={() => setRemovingChosen(true)}>Remove</button>
                 <button className="btn small gold no-drag" disabled={chosen.size < 2} onClick={() => setSellingBundle(true)}>Sell as bundle</button>
               </>
             ) : (
@@ -250,6 +252,26 @@ export function Inventory() {
           </div>
         </Modal>
       )}
+      {removingChosen && (() => {
+        const lots = library.lots.filter((l) => chosen.has(l.id))
+        const units = lots.reduce((n, l) => n + l.quantity, 0)
+        return (
+          <Modal onClose={() => setRemovingChosen(false)}>
+            <h2>Remove {units} {plural(units, 'card', 'cards')} without selling?</h2>
+            <div className="caption">{lots.length} {plural(lots.length, 'lot', 'lots')} will be taken out of your inventory. No sales are recorded, so they won’t count towards revenue or profit. Use this for cards that were lost, given away or added by mistake.</div>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="btn" onClick={() => setRemovingChosen(false)}>Cancel</button>
+              <button className="btn danger" onClick={() => {
+                const message = library.removeLots([...chosen])
+                setRemovingChosen(false)
+                setChosen(new Set())
+                setSelecting(false)
+                if (message) { sound.play('whoosh'); session.showBanner(message) }
+              }}>Remove {units}</button>
+            </div>
+          </Modal>
+        )
+      })()}
       {labelLots && <PriceLabelSheet items={labelLots.map((l) => ({ title: `${l.name} · ${l.setName}`, fields: lotFields(l, session.price(l)), copies: 1 }))} onClose={() => setLabelLots(null)} />}
       {sellingBundle && <SellBundleSheet lotIDs={[...chosen]} onClose={() => setSellingBundle(false)} onDone={() => { setChosen(new Set()); setSelecting(false); setSellingBundle(false) }} />}
     </div>
