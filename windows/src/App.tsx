@@ -8,7 +8,8 @@ import { useStores } from './ui/common'
 import { Inspector } from './ui/Inspector'
 import { Inventory } from './ui/Inventory'
 import { BundleColumn, TradeColumn } from './ui/Panels'
-import { Labels } from './ui/Labels'
+import { Labels, PriceLabelSheet } from './ui/Labels'
+import { labels } from './engine/labelstore'
 import { Listings } from './ui/Listings'
 import { PhotoID } from './ui/PhotoID'
 import { Portfolio } from './ui/Portfolio'
@@ -18,7 +19,7 @@ import { AddLotSheet, RemoveSheet, SellSheet, SettingsSheet } from './ui/Sheets'
 import { Sidebar } from './ui/Sidebar'
 
 export function App() {
-  useStores(library, session)
+  useStores(library, session, labels)
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -87,6 +88,7 @@ export function App() {
       {session.removeLotID && <RemoveSheet key={session.removeLotID} />}
       {session.startShowSheet && <StartShowSheet />}
       {session.settingsOpen && <SettingsSheet />}
+      {labels.request && <PriceLabelSheet key={labels.request.items.length + labels.request.items[0]?.title} items={labels.request.items} allowSku={labels.request.allowSku} onClose={() => labels.ask([], false)} />}
     </div>
   )
 }

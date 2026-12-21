@@ -70,6 +70,11 @@ export function PhotoID() {
         <div className="row wrap">
           {scans.photos.length > 0 && <button className="btn no-drag" onClick={async () => { if (await bridge.saveText('Photo ID.csv', scans.spreadsheet())) session.showBanner('Saved the spreadsheet.', false, 'success') }}><Download size={14} /> Export CSV</button>}
           {scans.photos.length > 0 && <button className="btn no-drag" disabled={scans.photos.every((p) => statusBusy(p.status))} onClick={() => scans.clear()}><Trash2 size={14} /> Clear</button>}
+          {scans.allCards.some((c) => chosenCard(c)) && (
+            <button className="btn no-drag" disabled={!scans.allCards.some((c) => chosenCard(c) && !c.actions.has('bundle'))} title="Every recognised card from every photo and scan (cards already in the bundle are skipped)" onClick={() => addAllToBundle(scans.allCards.filter((c) => chosenCard(c)))}>
+              <Layers size={14} /> {scans.allCards.some((c) => chosenCard(c) && !c.actions.has('bundle')) ? `Add all ${scans.allCards.filter((c) => chosenCard(c) && !c.actions.has('bundle')).length} to bundle` : 'All in bundle'}
+            </button>
+          )}
           {scans.photos.length > 0 && <button className="btn no-drag" onClick={() => setCropping(true)}><Crop size={14} /> Crop</button>}
           <button className="btn no-drag" onClick={() => setScanning(true)}><ScanLine size={14} /> Scanner</button>
           <button className="btn no-drag" onClick={() => setCamera(true)}><Video size={14} /> Camera</button>
@@ -196,18 +201,7 @@ function PhotoDetail({ photoID }: { photoID: string }) {
       {photo.notes && <div className="caption">{photo.notes}</div>}
       {cards.length > 0 && (
         <div className="row wrap">
-          <button className="btn gold small" onClick={() => {
-            let added = 0
-            for (const c of cards) {
-              const chosen = chosenCard(c)
-              if (!chosen) continue
-              const variant = readVariantKey(c.read)
-              session.addToBundle(chosen, variant && priceMap(chosen)[variant] ? variant : undefined, undefined, { condition: readSlab(c.read) === 'Raw' && readCondition(c.read) !== 'Near Mint' ? readCondition(c.read) : undefined, grade: readSlab(c.read) === 'Raw' ? undefined : readSlab(c.read) })
-              scans.mark(c.id, 'bundle')
-              added++
-            }
-            if (added) session.showBanner(`Added ${added} ${added === 1 ? 'card' : 'cards'} to the bundle.`, false, 'coin')
-          }}><Layers size={13} /> Add all to bundle</button>
+          <button className="btn gold small" onClick={() => addAllToBundle(cards)}><Layers size={13} /> Add all to bundle</button>
           <BulkActions cards={cards} />
         </div>
       )}
@@ -287,6 +281,21 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
       {label && chosen && <PriceLabelSheet items={[{ title: `${chosen.name} · ${chosen.set.name}`, fields: cardFields(chosen, variant) }]} onClose={() => setLabel(false)} />}
     </div>
   )
+}
+
+/** Adds recognised cards to the bundle with their printing, condition and grade. Cards already added are skipped. */
+function addAllToBundle(cards: ScanCard[]) {
+  let added = 0
+  for (const c of cards) {
+    const chosen = chosenCard(c)
+    if (!chosen || c.actions.has('bundle')) continue
+    const variant = readVariantKey(c.read)
+    session.addToBundle(chosen, variant && priceMap(chosen)[variant] ? variant : undefined, undefined, { condition: readSlab(c.read) === 'Raw' && readCondition(c.read) !== 'Near Mint' ? readCondition(c.read) : undefined, grade: readSlab(c.read) === 'Raw' ? undefined : readSlab(c.read) })
+    scans.mark(c.id, 'bundle')
+    added++
+  }
+  sound.play(added ? 'coin' : 'tap')
+  session.showBanner(added ? `Added ${added} ${added === 1 ? 'card' : 'cards'} to the bundle.` : 'Those cards are already in the bundle.', false, added ? 'coin' : undefined)
 }
 
 function BulkActions({ cards }: { cards: ScanCard[] }) {

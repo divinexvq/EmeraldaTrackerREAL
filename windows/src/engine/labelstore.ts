@@ -66,6 +66,13 @@ class LabelStore extends Observable {
   info = ''
   log: string[] = []
   queue: { fields: LabelFields; title: string }[] = []
+  /** Labels waiting for the print window, opened from anywhere (Inventory, the bundle, Photo ID). */
+  request: { items: { title: string; fields: LabelFields; copies?: number }[]; allowSku: boolean } | null = null
+
+  ask(items: { title: string; fields: LabelFields; copies?: number }[], allowSku: boolean) {
+    this.request = items.length ? { items, allowSku } : null
+    this.changed()
+  }
 
   private read(): LabelSettings {
     try {

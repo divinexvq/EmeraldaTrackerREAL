@@ -3,10 +3,12 @@ import { library } from '../engine/library'
 import { allocate, percentOf, Share } from '../engine/math'
 import { cardSubtitle, conditionPrice, priceMap, resolveCondition, resolveGrade, SLAB_GRADES, SlabGrade, VariantName, CardCondition, NEAR_MINT, storedCondition } from '../engine/models'
 import { BundleLine, publishedMarket, session, TradeLine, TradeOffer } from '../engine/session'
+import { cardFields, labels, lotFields } from '../engine/labelstore'
 import { Money, settings } from '../engine/settings'
 import { sound } from '../engine/sound'
 import { isoDate } from '../engine/util'
-import { CardThumb, ConditionChooser, MoneyField, Select, Stepper, useStores } from './common'
+import { CardThumb, ConditionChooser, MoneyField, Select, Stepper, Toggle, useStores } from './common'
+import { Printer } from 'lucide-react'
 
 function printingLabel(key: string, card: TradeLine['card']) {
   const market = priceMap(card)[key]?.market
@@ -168,6 +170,7 @@ export function TradeColumn() {
 // MARK: Bundle
 
 export function BundleColumn() {
+  const [printAfter, setPrintAfter] = useState(localStorage.getItem('Emeralda.bundlePrintAfter') === '1')
   useStores(library, session, settings)
   const [collectionID, setCollectionID] = useState(() => library.defaultCollectionID(session.collectionFilter))
   const [newName, setNewName] = useState('')
@@ -209,10 +212,14 @@ export function BundleColumn() {
         market: graded ? basis(line) : condition !== NEAR_MINT ? (line.estimate ?? session.conditionListing(line.card.id, condition)) : undefined
       }
     })
+    const before = new Set(library.lots.map((l) => l.id))
     const message = library.addBundle(lines, destination, acquiredAt)
     if (!message) return
+    const added = library.lots.filter((l) => !before.has(l.id))
     session.closeBundle()
     session.showBanner(message, false, 'coin')
+    // The new cards now have SKUs: open the print window straight away if asked.
+    if (printAfter) labels.ask(added.map((l) => ({ title: `${l.name} · ${l.setName}`, fields: lotFields(l, session.price(l)), copies: l.quantity })), true)
   }
 
   return (
@@ -269,8 +276,13 @@ export function BundleColumn() {
       </div>
       <div className="row spread" style={{ padding: 16, borderTop: '1px solid var(--line)' }}>
         <button className="btn" onClick={() => { sound.play('whoosh'); session.closeBundle() }}>Cancel</button>
+        <button className="btn" disabled={!session.bundleLines.length} title="Price labels for the cards in this bundle (SKU labels need the cards saved first)" onClick={() => labels.ask(session.bundleLines.map((l) => ({ title: `${l.card.name} · ${l.card.set.name}`, fields: cardFields(l.card, l.variant), copies: l.quantity })), false)}><Printer size={13} /> Labels</button>
         <button className="btn gold" disabled={!ready} onClick={save}>Save bundle</button>
       </div>
+      <label className="row small" style={{ padding: '0 16px 14px', gap: 8 }}>
+        <Toggle on={printAfter} onChange={(v) => { setPrintAfter(v); localStorage.setItem('Emeralda.bundlePrintAfter', v ? '1' : '0') }} />
+        <span className="muted">Print labels (price or SKU) when saved</span>
+      </label>
     </div>
   )
 }
