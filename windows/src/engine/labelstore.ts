@@ -30,6 +30,11 @@ export function lotSKU(lot: { id: string }): string {
   return String(parseInt(hex, 16) % 10_000_000_000).padStart(10, '0')
 }
 
+/** TCGplayer names reprints "Torkoal - 172/167"; the number has its own place on the label. */
+export function cleanName(name: string): string {
+  return name.replace(/\s+-\s+[A-Za-z]*\d[\w]*(\/[\w]+)?(\s*\(.*\))?$/, (_m, _n, extra) => (extra ? ` ${extra.trim()}` : ''))
+}
+
 export function lotFields(lot: Lot, quote?: TCGPrice): LabelFields {
   const market = PortfolioMath.unitMarket(lot, quote)
   const price = audListPrice(lot.listPrice, market)
@@ -37,7 +42,7 @@ export function lotFields(lot: Lot, quote?: TCGPrice): LabelFields {
   return {
     sku: lotSKU(lot),
     price: money(price), final: price === undefined ? '' : String(price), aud: market === undefined ? '' : (market * audRate()).toFixed(2),
-    usd: market === undefined ? '' : market.toFixed(2), name: lot.name, set: lot.setName, number, rarity: lot.rarity,
+    usd: market === undefined ? '' : market.toFixed(2), name: cleanName(lot.name), set: lot.setName, number, rarity: lot.rarity,
     printing: VariantName.display(lot.variant), lang: /japan/i.test(lot.setName) || lot.setID.startsWith('jp') ? 'Japanese' : 'English',
     id: lot.cardID, url: lot.tcgplayerURL ?? `https://www.tcgplayer.com/product/${lot.cardID}`
   }
@@ -52,7 +57,7 @@ export function cardFields(card: RemoteCard, variant?: string): LabelFields {
   return {
     sku: '',
     price: money(price), final: price === undefined ? '' : String(price), aud: market === undefined ? '' : (market * audRate()).toFixed(2),
-    usd: market === undefined ? '' : market.toFixed(2), name: card.name, set: card.set.name, number, rarity: card.rarity ?? '',
+    usd: market === undefined ? '' : market.toFixed(2), name: cleanName(card.name), set: card.set.name, number, rarity: card.rarity ?? '',
     printing: key ? VariantName.display(key) : '', lang: isJapanese(card) ? 'Japanese' : 'English', id: card.id,
     url: card.tcgplayer?.url ?? `https://www.tcgplayer.com/product/${card.id}`
   }
@@ -192,12 +197,30 @@ class LabelStore extends Observable {
     }
   }
 
-  /** Price or SKU labels, one per card (or per copy). */
-  async printPriceLabels(items: { fields: LabelFields; copies?: number }[], kind: 'price' | 'sku' = 'price') {
-    const list: LabelFields[] = []
-    for (const item of items) for (let i = 0; i < Math.max(0, item.copies ?? 1); i++) list.push(item.fields)
-    await this.print(kind === 'sku' ? this.settings.skuTemplate : this.settings.priceTemplate, list)
-    this.note(`Printed ${list.length} ${kind === 'sku' ? 'SKU' : 'price'} ${list.length === 1 ? 'label' : 'labels'}.`)
+  /** Price labels, SKU labels, or both (each card's price label followed by its SKU label), one set per copy. */
+  async printPriceLabels(items: { fields: LabelFields; copies?: number }[], kind: 'price' | 'sku' | 'both' = 'price') {
+    if (!this.printer) await this.connect(this.settings.port)
+    const printer = this.printer!
+    const designs = kind === 'both' ? [this.settings.priceTemplate, this.settings.skuTemplate] : [kind === 'sku' ? this.settings.skuTemplate : this.settings.priceTemplate]
+    this.printing = true
+    this.changed()
+    let count = 0
+    try {
+      for (const item of items) {
+        const rendered = await Promise.all(designs.map((d) => renderLabel(d, item.fields)))
+        for (let c = 0; c < Math.max(0, item.copies ?? 1); c++) {
+          for (let k = 0; k < designs.length; k++) {
+            await printer.printLabel(rendered[k], designs[k], { first: count === 0, prefeed: this.settings.prefeed, realign: this.settings.realign, feedAdjMm: this.settings.feedAdjMm })
+            count++
+          }
+        }
+      }
+    } finally {
+      this.printing = false
+      this.changed()
+    }
+    this.note(`Printed ${count} ${count === 1 ? 'label' : 'labels'}.`)
+    return count
   }
 
   async feed() { if (!this.printer) await this.connect(this.settings.port); await this.printer!.feed() }

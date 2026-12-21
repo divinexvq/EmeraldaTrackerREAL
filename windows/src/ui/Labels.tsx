@@ -262,47 +262,56 @@ export function PrinterPill() {
 }
 
 /** Sheet for printing price labels for a set of cards (from Inventory or Photo ID). */
-export function PriceLabelSheet({ items, onClose, allowSku }: { items: { title: string; fields: Record<string, string>; copies?: number }[]; onClose: () => void; allowSku?: boolean }) {
+type LabelKind = 'price' | 'sku' | 'both'
+
+export function PriceLabelSheet({ items, onClose }: { items: { title: string; fields: Record<string, string>; copies?: number }[]; onClose: () => void; allowSku?: boolean }) {
   useStores(labels)
+  // SKUs exist once cards are in the collection.
+  const hasSku = items.length > 0 && items.every((i) => !!i.fields.sku)
+  const saved = localStorage.getItem('Emeralda.labelKind') as LabelKind | null
   const [copies, setCopies] = useState<number[]>(items.map((i) => i.copies ?? 1))
-  const [preview, setPreview] = useState<string>()
-  const [kind, setKind] = useState<'price' | 'sku'>(allowSku && localStorage.getItem('Emeralda.labelKind') === 'sku' ? 'sku' : 'price')
+  const [previews, setPreviews] = useState<string[]>([])
+  const [kind, setKind] = useState<LabelKind>(hasSku && (saved === 'sku' || saved === 'both') ? saved : 'price')
   useEffect(() => {
-    if (items[0]) renderLabel(kind === 'sku' ? labels.settings.skuTemplate : labels.settings.priceTemplate, items[0].fields).then((r) => setPreview(previewDataURL(r, 2)))
+    const designs = kind === 'both' ? [labels.settings.priceTemplate, labels.settings.skuTemplate] : [kind === 'sku' ? labels.settings.skuTemplate : labels.settings.priceTemplate]
+    if (items[0]) Promise.all(designs.map((d) => renderLabel(d, items[0].fields))).then((r) => setPreviews(r.map((x) => previewDataURL(x, kind === 'both' ? 1.6 : 2))))
     try { localStorage.setItem('Emeralda.labelKind', kind) } catch {}
   }, [kind])
-  const total = copies.reduce((a, b) => a + b, 0)
+  const cards = copies.reduce((a, b) => a + b, 0)
+  const total = cards * (kind === 'both' ? 2 : 1)
+  const noun = kind === 'sku' ? 'SKU labels' : kind === 'both' ? 'Price and SKU labels' : 'Price labels'
   return (
     <Modal onClose={onClose}>
-        <div className="row spread">
-          <h2>{kind === 'sku' ? 'SKU labels' : 'Price labels'}</h2>
-          {allowSku && <SlidingPills<'price' | 'sku'> items={[{ id: 'price', title: 'Price' }, { id: 'sku', title: 'SKU barcode' }]} value={kind} onChange={setKind} />}
-        </div>
-        {preview && <img src={preview} alt="" style={{ alignSelf: 'flex-start', borderRadius: 6, imageRendering: 'pixelated' }} />}
-        <div className="col" style={{ gap: 4, maxHeight: 300, overflow: 'auto' }}>
-          {items.map((it, i) => (
-            <div key={i} className="row spread small">
-              <span className="ellipsis grow">{it.title}</span>
-              {kind === 'sku' && <span className="num faint small">{it.fields.sku}</span>}
-              <span className="num gold" style={{ width: 60, textAlign: 'right' }}>{it.fields.price || '—'}</span>
-              <Counter value={copies[i]} min={0} max={50} onChange={(v) => setCopies(copies.map((c, j) => (j === i ? v : c)))} suffix="×" />
-            </div>
-          ))}
-        </div>
-        <div className="row spread">
-          <PrinterPill />
-          <div className="row">
-            <button className="btn" onClick={onClose}>Close</button>
-            <button className="btn gold" disabled={!total || labels.printing} onClick={async () => {
-              try {
-                await labels.printPriceLabels(items.map((it, i) => ({ fields: it.fields, copies: copies[i] })).filter((it) => it.copies > 0), kind)
-                sound.play('success')
-                session.showBanner(`Printed ${total} ${kind === 'sku' ? 'SKU' : 'price'} ${total === 1 ? 'label' : 'labels'}.`, false, 'success')
-                onClose()
-              } catch (error: any) { session.showBanner(error?.message ?? String(error), true) }
-            }}>{labels.printing ? <Spinner size={13} /> : <Printer size={14} />} Print {total}</button>
+      <h2>{noun}</h2>
+      <div className="row wrap" style={{ gap: 10 }}>
+        <SlidingPills<LabelKind> items={[{ id: 'price', title: 'Price' }, { id: 'sku', title: 'SKU barcode' }, { id: 'both', title: 'Both' }]} value={kind} onChange={(k) => { if (k === 'price' || hasSku) setKind(k) }} />
+        {!hasSku && <span className="tiny faint" style={{ maxWidth: 260 }}>SKU labels need the cards in your collection. Add them (or save the bundle) first.</span>}
+      </div>
+      <div className="row wrap" style={{ gap: 10 }}>
+        {previews.map((p, i) => <img key={i} src={p} alt="" style={{ borderRadius: 6, imageRendering: 'pixelated', maxWidth: '100%' }} />)}
+      </div>
+      <div className="col" style={{ gap: 4, maxHeight: 260, overflow: 'auto' }}>
+        {items.map((it, i) => (
+          <div key={i} className="row spread small" style={{ gap: 8 }}>
+            <span className="ellipsis grow">{it.title}</span>
+            {kind !== 'price' && <span className="num faint small">{it.fields.sku}</span>}
+            <span className="num gold" style={{ width: 48, textAlign: 'right' }}>{it.fields.price || '—'}</span>
+            <Counter value={copies[i]} min={0} max={50} onChange={(v) => setCopies(copies.map((c, j) => (j === i ? v : c)))} suffix="×" />
           </div>
-        </div>
+        ))}
+      </div>
+      <PrinterPill />
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button className="btn" onClick={onClose}>Close</button>
+        <button className="btn gold" disabled={!total || labels.printing} onClick={async () => {
+          try {
+            const printed = await labels.printPriceLabels(items.map((it, i) => ({ fields: it.fields, copies: copies[i] })).filter((it) => it.copies > 0), kind)
+            sound.play('success')
+            session.showBanner(`Printed ${printed} ${printed === 1 ? 'label' : 'labels'}.`, false, 'success')
+            onClose()
+          } catch (error: any) { session.showBanner(error?.message ?? String(error), true) }
+        }}>{labels.printing ? <Spinner size={13} /> : <Printer size={14} />} Print {total}</button>
+      </div>
     </Modal>
   )
 }
