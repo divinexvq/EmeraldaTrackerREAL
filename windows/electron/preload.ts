@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('api', {
   uploadPhoto: invoke('uploadPhoto'),
   fileExists: invoke('fileExists'),
   cropImages: invoke('cropImages'),
+  deleteOwnFiles: invoke('deleteOwnFiles'),
   restoreOriginals: invoke('restoreOriginals'),
   originalImage: invoke('originalImage'),
   chooseImages: invoke('chooseImages'),

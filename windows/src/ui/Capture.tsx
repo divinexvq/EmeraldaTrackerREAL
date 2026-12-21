@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Crop as CropIcon, FolderOpen, RefreshCw, ScanLine, Square } from 'lucide-react'
+import { Camera, FolderOpen, RefreshCw, ScanLine, Square } from 'lucide-react'
 import { bridge } from '../engine/bridge'
-import { scans } from '../engine/photoid'
+import { PhotoCrop, photoCrop, scans } from '../engine/photoid'
 import { findCards, Quad } from '../engine/recognizer'
 import { scanner, ScanSides } from '../engine/scanner'
 import { session } from '../engine/session'
@@ -134,9 +134,8 @@ const SIDES: { id: ScanSides; title: string }[] = [
 
 export function ScannerSheet({ onClose }: { onClose: () => void }) {
   useStores(scanner)
-  const [cropping, setCropping] = useState(false)
+  const [autoCrop, setAutoCrop] = useState(photoCrop.auto)
   useEffect(() => { if (!scanner.devices.length) scanner.refresh() }, [])
-  if (cropping) return <CropSheet paths={scannedPaths()} onClose={() => setCropping(false)} />
   const s = scanner.settings
   return (
     <Modal onClose={onClose}>
@@ -162,10 +161,10 @@ export function ScannerSheet({ onClose }: { onClose: () => void }) {
         </div>
       </div>
       {scanner.message && <div className={`small ${/error|fail|no scanner|couldn|isn/i.test(scanner.message) ? 'down' : 'muted'}`}>{scanner.message}</div>}
+      <div className="form-row"><span title="Set the crop with Crop in Photo ID">Crop each new scan like the last crop{photoCrop.saved() ? '' : ' (none set yet)'}</span><Toggle on={autoCrop} onChange={(v) => { setAutoCrop(v); photoCrop.auto = v }} /></div>
       <Eyebrow>Next card number: {String(scanner.nextSeq).padStart(3, '0')}</Eyebrow>
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <button className="btn" onClick={onClose}>Close</button>
-        <button className="btn no-drag" onClick={() => setCropping(true)}><CropIcon size={13} /> Crop scans…</button>
         {scanner.scanning
           ? <button className="btn danger" onClick={() => scanner.stop()}><Square size={13} /> Stop</button>
           : <button className="btn gold" disabled={!s.device || !s.dir} onClick={() => { scanner.scan(); session.go('photo') }}><ScanLine size={14} /> Scan</button>}
@@ -174,25 +173,26 @@ export function ScannerSheet({ onClose }: { onClose: () => void }) {
   )
 }
 
-type Crop = { left: number; top: number; right: number; bottom: number }
+type Crop = PhotoCrop
 const NO_CROP: Crop = { left: 0, top: 0, right: 0, bottom: 0 }
 
-/** Trim saved scans: set the crop on one picture, then apply it to that one or to all of them.
- *  Originals are kept in an "Originals" folder, so a crop can be changed or undone later. */
-export function CropSheet({ paths: initial, onClose }: { paths: string[]; onClose: () => void }) {
-  const [paths, setPaths] = useState(initial)
-  const [index, setIndex] = useState(0)
-  const [image, setImage] = useState('')
-  const [crop, setCrop] = useState<Crop>(() => { try { return { ...NO_CROP, ...JSON.parse(localStorage.getItem('Emeralda.scanCrop') ?? '{}') } } catch { return NO_CROP } })
-  const [busy, setBusy] = useState(false)
+/** Crop the photos in Photo ID (scanned pages included): set it on one, apply to it or to all of them.
+ *  Each photo keeps its uncropped original, so the crop can be changed or removed later. */
+export function CropSheet({ photoID, onClose }: { photoID?: string; onClose: () => void }) {
+  useStores(scans)
+  const start0 = scans.photos.find((p) => p.id === photoID) ?? scans.photos.find((p) => p.scan) ?? scans.photos[0]
+  const [id, setID] = useState(start0?.id)
+  const photo = scans.photos.find((p) => p.id === id)
+  const group = scans.photos.filter((p) => (photo?.scan ? !!p.scan : !p.scan)).reverse() // oldest first
+  const index = group.findIndex((p) => p.id === id)
+  const [crop, setCrop] = useState<Crop>(start0?.crop ?? photoCrop.saved() ?? NO_CROP)
+  const [auto, setAuto] = useState(photoCrop.auto)
   const box = useRef<HTMLDivElement>(null)
   const drag = useRef<{ edge: keyof Crop | 'move'; x: number; y: number; start: Crop } | null>(null)
-  const current = paths[index]
+  const image = id ? scans.originalOf(id) : undefined
 
-  useEffect(() => { if (current) bridge.originalImage(current).then(setImage).catch(() => setImage('')) }, [current])
-  useEffect(() => { try { localStorage.setItem('Emeralda.scanCrop', JSON.stringify(crop)) } catch {} }, [crop])
-
-  const clamp = (v: number) => Math.max(0, Math.min(0.45, v))
+  // Each side can cut most of the picture (a card sitting in a corner of a scanned A4 page), keeping at least 5%.
+  const clamp = (v: number) => Math.max(0, Math.min(0.9, v))
   const onMove = (e: React.MouseEvent) => {
     const d = drag.current
     const r = box.current?.getBoundingClientRect()
@@ -200,94 +200,82 @@ export function CropSheet({ paths: initial, onClose }: { paths: string[]; onClos
     const dx = (e.clientX - d.x) / r.width
     const dy = (e.clientY - d.y) / r.height
     const s = d.start
-    if (d.edge === 'left') setCrop({ ...s, left: clamp(s.left + dx) })
-    else if (d.edge === 'right') setCrop({ ...s, right: clamp(s.right - dx) })
-    else if (d.edge === 'top') setCrop({ ...s, top: clamp(s.top + dy) })
-    else if (d.edge === 'bottom') setCrop({ ...s, bottom: clamp(s.bottom - dy) })
+    if (d.edge === 'left') setCrop({ ...s, left: Math.min(clamp(s.left + dx), 0.95 - s.right) })
+    else if (d.edge === 'right') setCrop({ ...s, right: Math.min(clamp(s.right - dx), 0.95 - s.left) })
+    else if (d.edge === 'top') setCrop({ ...s, top: Math.min(clamp(s.top + dy), 0.95 - s.bottom) })
+    else if (d.edge === 'bottom') setCrop({ ...s, bottom: Math.min(clamp(s.bottom - dy), 0.95 - s.top) })
     else {
       const mx = Math.max(-s.left, Math.min(s.right, dx))
       const my = Math.max(-s.top, Math.min(s.bottom, dy))
       setCrop({ left: s.left + mx, right: s.right - mx, top: s.top + my, bottom: s.bottom - my })
     }
   }
-  const start = (edge: keyof Crop | 'move') => (e: React.MouseEvent) => { e.stopPropagation(); e.preventDefault(); drag.current = { edge, x: e.clientX, y: e.clientY, start: crop } }
+  const begin = (edge: keyof Crop | 'move') => (e: React.MouseEvent) => { e.stopPropagation(); e.preventDefault(); drag.current = { edge, x: e.clientX, y: e.clientY, start: crop } }
 
-  const apply = async (targets: string[]) => {
-    setBusy(true)
-    const result = await bridge.cropImages(targets, crop)
-    setBusy(false)
-    sound.play(result.failed.length ? 'error' : 'success')
-    session.showBanner(`Cropped ${result.done} ${result.done === 1 ? 'picture' : 'pictures'}.${result.failed.length ? ` ${result.failed.length} couldn’t be cropped: ${result.failed[0]}` : ' Originals are kept in the Originals folder.'}`, result.failed.length > 0)
+  const apply = async (ids: string[], value: Crop | null) => {
+    await scans.cropPhotos(ids, value)
+    sound.play('success')
+    session.showBanner(value ? `Cropped ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}; reading ${ids.length === 1 ? 'it' : 'them'} again.` : `Removed the crop from ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}.`)
+    onClose()
   }
 
   const pct = (v: number) => `${(v * 100).toFixed(1)}%`
   const edgeStyle = (edge: keyof Crop): React.CSSProperties => {
     const base: React.CSSProperties = { position: 'absolute', background: 'var(--gold)', borderRadius: 3 }
-    if (edge === 'left') return { ...base, left: -4, top: '50%', width: 8, height: 40, marginTop: -20, cursor: 'ew-resize' }
-    if (edge === 'right') return { ...base, right: -4, top: '50%', width: 8, height: 40, marginTop: -20, cursor: 'ew-resize' }
-    if (edge === 'top') return { ...base, top: -4, left: '50%', height: 8, width: 40, marginLeft: -20, cursor: 'ns-resize' }
-    return { ...base, bottom: -4, left: '50%', height: 8, width: 40, marginLeft: -20, cursor: 'ns-resize' }
+    if (edge === 'left') return { ...base, left: -5, top: '50%', width: 10, height: 44, marginTop: -22, cursor: 'ew-resize' }
+    if (edge === 'right') return { ...base, right: -5, top: '50%', width: 10, height: 44, marginTop: -22, cursor: 'ew-resize' }
+    if (edge === 'top') return { ...base, top: -5, left: '50%', height: 10, width: 44, marginLeft: -22, cursor: 'ns-resize' }
+    return { ...base, bottom: -5, left: '50%', height: 10, width: 44, marginLeft: -22, cursor: 'ns-resize' }
   }
+  const noun = photo?.scan ? 'scans' : 'photos'
 
   return (
     <Modal onClose={onClose} wide>
-      <div className="row spread">
-        <h2>Crop scans</h2>
-        <button className="btn small no-drag" onClick={async () => {
-          const more = await bridge.chooseImages(current ? current.replace(/[\\/][^\\/]+$/, '') : scanner.settings.dir)
-          if (more.length) { setPaths([...new Set([...paths, ...more])]); if (!paths.length) setIndex(0) }
-        }}>Add pictures…</button>
-      </div>
-      {!paths.length ? (
-        <div className="caption">No scans to crop yet. Scan some cards, or choose pictures with “Add pictures…”.</div>
+      <h2>Crop {noun}</h2>
+      {!photo || !image ? (
+        <div className="caption">There are no photos to crop yet.</div>
       ) : (
         <>
-          <div className="caption">Drag the edges (or the middle to move it) to set the crop, then apply it to this picture or to all {paths.length}. Every scan is cut the same amount from each side, so line them up on one and apply to all.</div>
+          <div className="caption">Drag the gold edges (or the middle to move the box) around the part to keep, then apply it to this one or to all {group.length} {noun}. The same amount is cut from each side of every {noun === 'scans' ? 'scan' : 'photo'}, and the cards are read again afterwards.</div>
           <div className="row" style={{ justifyContent: 'center', userSelect: 'none' }} onMouseMove={onMove} onMouseUp={() => { drag.current = null }} onMouseLeave={() => { drag.current = null }}>
-            <div ref={box} style={{ position: 'relative', display: 'inline-block', maxHeight: '58vh' }}>
-              {image ? <img src={image} draggable={false} style={{ display: 'block', maxHeight: '58vh', maxWidth: '100%', borderRadius: 6 }} alt="" /> : <Spinner />}
-              {image && (
-                <>
-                  <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'rgba(0,0,0,0.55)', clipPath: `polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${pct(crop.left)} ${pct(crop.top)}, ${pct(crop.left)} ${pct(1 - crop.bottom)}, ${pct(1 - crop.right)} ${pct(1 - crop.bottom)}, ${pct(1 - crop.right)} ${pct(crop.top)}, ${pct(crop.left)} ${pct(crop.top)})` }} />
-                  <div onMouseDown={start('move')} style={{ position: 'absolute', left: pct(crop.left), top: pct(crop.top), right: pct(crop.right), bottom: pct(crop.bottom), border: '2px solid var(--gold)', cursor: 'move' }}>
-                    {(['left', 'right', 'top', 'bottom'] as const).map((edge) => <div key={edge} onMouseDown={start(edge)} style={edgeStyle(edge)} />)}
-                  </div>
-                </>
-              )}
+            <div ref={box} style={{ position: 'relative', display: 'inline-block' }}>
+              <img src={image} draggable={false} style={{ display: 'block', maxHeight: '56vh', maxWidth: '100%', borderRadius: 6 }} alt="" />
+              <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: 'rgba(0,0,0,0.55)', clipPath: `polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${pct(crop.left)} ${pct(crop.top)}, ${pct(crop.left)} ${pct(1 - crop.bottom)}, ${pct(1 - crop.right)} ${pct(1 - crop.bottom)}, ${pct(1 - crop.right)} ${pct(crop.top)}, ${pct(crop.left)} ${pct(crop.top)})` }} />
+              <div onMouseDown={begin('move')} style={{ position: 'absolute', left: pct(crop.left), top: pct(crop.top), right: pct(crop.right), bottom: pct(crop.bottom), border: '2px solid var(--gold)', cursor: 'move' }}>
+                {(['left', 'right', 'top', 'bottom'] as const).map((edge) => <div key={edge} onMouseDown={begin(edge)} style={edgeStyle(edge)} />)}
+              </div>
             </div>
           </div>
           <div className="row spread wrap">
             <div className="row">
-              <button className="btn small no-drag" disabled={index === 0} onClick={() => setIndex(index - 1)}>‹ Previous</button>
-              <span className="small faint ellipsis" style={{ maxWidth: 320 }} title={current}>{index + 1} of {paths.length} · {current?.split(/[\\/]/).pop()}</span>
-              <button className="btn small no-drag" disabled={index >= paths.length - 1} onClick={() => setIndex(index + 1)}>Next ›</button>
+              <button className="btn small no-drag" disabled={index <= 0} onClick={() => setID(group[index - 1].id)}>‹ Previous</button>
+              <span className="small faint">{index + 1} of {group.length} · {photo.name}</span>
+              <button className="btn small no-drag" disabled={index >= group.length - 1} onClick={() => setID(group[index + 1].id)}>Next ›</button>
             </div>
             <div className="row small">
               {(['left', 'top', 'right', 'bottom'] as const).map((k) => (
                 <label key={k} className="row" style={{ gap: 4 }}>{k[0].toUpperCase() + k.slice(1)}
-                  <input className="money-input" style={{ width: 54 }} value={(crop[k] * 100).toFixed(1)} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) setCrop({ ...crop, [k]: clamp(v / 100) }) }} />%
+                  <input className="money-input" style={{ width: 52 }} value={(crop[k] * 100).toFixed(1)} onChange={(e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { const other = k === 'left' ? crop.right : k === 'right' ? crop.left : k === 'top' ? crop.bottom : crop.top; setCrop({ ...crop, [k]: Math.min(clamp(v / 100), 0.95 - other) }) } }} />%
                 </label>
               ))}
             </div>
           </div>
+          {photo.scan && (
+            <div className="row small"><Toggle on={auto} onChange={(v) => { setAuto(v); photoCrop.auto = v; photoCrop.save(crop) }} /><span>Crop new scans the same way as they arrive</span></div>
+          )}
           <div className="row spread">
             <div className="row">
-              <button className="btn small no-drag" onClick={() => setCrop(NO_CROP)}>Reset</button>
-              <button className="btn small no-drag" disabled={busy} onClick={async () => { const n = await bridge.restoreOriginals(paths); session.showBanner(`Restored ${n} original ${n === 1 ? 'picture' : 'pictures'}.`) }}>Undo crops (restore originals)</button>
+              <button className="btn small no-drag" onClick={() => setCrop(NO_CROP)}>Reset box</button>
+              {group.some((p) => p.crop) && <button className="btn small no-drag" onClick={() => apply(group.filter((p) => p.crop).map((p) => p.id), null)}>Remove crop from all</button>}
             </div>
             <div className="row">
-              <button className="btn no-drag" onClick={onClose}>Close</button>
-              <button className="btn no-drag" disabled={busy || !current} onClick={() => apply([current])}>Apply to this one</button>
-              <button className="btn gold no-drag" disabled={busy} onClick={() => apply(paths)}>{busy ? <Spinner size={13} /> : null} Apply to all {paths.length}</button>
+              <button className="btn no-drag" onClick={onClose}>Cancel</button>
+              <button className="btn no-drag" onClick={() => apply([photo.id], crop)}>Apply to this one</button>
+              <button className="btn gold no-drag" onClick={() => apply(group.map((p) => p.id), crop)}>Apply to all {group.length} {noun}</button>
             </div>
           </div>
         </>
       )}
     </Modal>
   )
-}
-
-/** Front and back scans saved in this session, newest last. */
-export function scannedPaths(): string[] {
-  return [...new Set(scans.allCards.flatMap((c) => c.photoPaths))].reverse()
 }

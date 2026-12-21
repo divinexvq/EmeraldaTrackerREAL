@@ -82,6 +82,7 @@ export interface Bridge {
   fileExists(path: string): Promise<boolean>
   cropImages(paths: string[], crop: { left: number; top: number; right: number; bottom: number }): Promise<{ done: number; failed: string[] }>
   restoreOriginals(paths: string[]): Promise<number>
+  deleteOwnFiles(paths: string[]): Promise<void>
   originalImage(path: string): Promise<string>
   chooseImages(folder: string): Promise<string[]>
   chooseSerialPort(portName: string): Promise<void>
@@ -154,6 +155,7 @@ function browserBridge(): Bridge {
     async fileExists() { return false },
     async cropImages() { return { done: 0, failed: [] } },
     async restoreOriginals() { return 0 },
+    async deleteOwnFiles() {},
     async originalImage() { return '' },
     async chooseImages() { return [] },
     async chooseSerialPort() {},

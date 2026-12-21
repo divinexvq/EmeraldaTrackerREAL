@@ -316,6 +316,10 @@ export function registerExtras(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('scan', (_e, options) => scan(send, options))
   ipcMain.handle('stopScan', () => { scanning?.kill(); scanning = null })
   ipcMain.handle('uploadPhoto', (_e, file: string, userhash: string) => uploadPhoto(file, userhash))
+  // Only card scans this app saved are passed here (when a page is cropped or read again).
+  ipcMain.handle('deleteOwnFiles', async (_e, paths: string[]) => {
+    for (const file of paths) if (/\.(jpe?g|png)$/i.test(file)) await fs.unlink(file).catch(() => undefined)
+  })
   ipcMain.handle('cropImages', (_e, paths: string[], crop: CropBox) => cropImages(paths, crop))
   ipcMain.handle('restoreOriginals', (_e, paths: string[]) => restoreOriginals(paths))
   ipcMain.handle('originalImage', async (_e, file: string) => {

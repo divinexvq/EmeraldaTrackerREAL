@@ -10,7 +10,7 @@ import { CardThumb, EmptyState, Eyebrow, Modal, RemoteImage, Spinner, Tag, useSt
 import { cardFields } from '../engine/labelstore'
 import { listings } from '../engine/listings'
 import { cardIndex } from '../engine/recognizer'
-import { CameraSheet, CropSheet, ScannerSheet, scannedPaths } from './Capture'
+import { CameraSheet, CropSheet, ScannerSheet } from './Capture'
 import { PriceLabelSheet } from './Labels'
 
 function readFile(file: File): Promise<{ name: string; dataURL: string }> {
@@ -70,7 +70,7 @@ export function PhotoID() {
         <div className="row wrap">
           {scans.photos.length > 0 && <button className="btn no-drag" onClick={async () => { if (await bridge.saveText('Photo ID.csv', scans.spreadsheet())) session.showBanner('Saved the spreadsheet.', false, 'success') }}><Download size={14} /> Export CSV</button>}
           {scans.photos.length > 0 && <button className="btn no-drag" disabled={scans.photos.every((p) => statusBusy(p.status))} onClick={() => scans.clear()}><Trash2 size={14} /> Clear</button>}
-          {scans.allCards.some((c) => c.photoPaths.length) && <button className="btn no-drag" onClick={() => setCropping(true)}><Crop size={14} /> Crop scans</button>}
+          {scans.photos.length > 0 && <button className="btn no-drag" onClick={() => setCropping(true)}><Crop size={14} /> Crop</button>}
           <button className="btn no-drag" onClick={() => setScanning(true)}><ScanLine size={14} /> Scanner</button>
           <button className="btn no-drag" onClick={() => setCamera(true)}><Video size={14} /> Camera</button>
           <button className="btn no-drag" onClick={() => setPhone(true)}><Smartphone size={14} /> From phone</button>
@@ -160,13 +160,14 @@ export function PhotoID() {
       {phone && <PhoneSheet onClose={() => setPhone(false)} />}
       {camera && <CameraSheet onClose={() => setCamera(false)} />}
       {scanning && <ScannerSheet onClose={() => setScanning(false)} />}
-      {cropping && <CropSheet paths={scannedPaths()} onClose={() => setCropping(false)} />}
+      {cropping && <CropSheet photoID={scans.selection && 'photo' in scans.selection ? scans.selection.photo : undefined} onClose={() => setCropping(false)} />}
     </div>
   )
 }
 
 function PhotoDetail({ photoID }: { photoID: string }) {
   useStores(scans)
+  const [cropping, setCropping] = useState(false)
   const photo = scans.photos.find((p) => p.id === photoID)
   if (!photo) return null
   const cards = photo.cardIDs.map((id) => scans.cards.get(id)).filter((c): c is ScanCard => !!c)
@@ -179,6 +180,7 @@ function PhotoDetail({ photoID }: { photoID: string }) {
         </div>
         <div className="row">
           {photo.method === 'offline' && claude.hasKey && <button className="btn small" disabled={statusBusy(photo.status)} title="Send this photo to Claude instead" onClick={() => scans.askClaude(photo.id)}><Sparkles size={13} /> Ask Claude</button>}
+          <button className="btn small" disabled={statusBusy(photo.status)} onClick={() => setCropping(true)}><Crop size={13} /> Crop{photo.crop ? 'ped' : ''}</button>
           <button className="btn small" disabled={statusBusy(photo.status)} onClick={() => scans.retry(photo.id)}><RotateCcw size={13} /> Read again</button>
           <button className="btn small danger" onClick={() => scans.remove(photo.id)}><Trash2 size={13} /> Remove</button>
         </div>
@@ -209,6 +211,7 @@ function PhotoDetail({ photoID }: { photoID: string }) {
           <BulkActions cards={cards} />
         </div>
       )}
+      {cropping && <CropSheet photoID={photo.id} onClose={() => setCropping(false)} />}
     </div>
   )
 }

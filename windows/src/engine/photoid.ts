@@ -233,6 +233,36 @@ export interface ScanPhoto {
   full?: string
   scan?: ScanPage
   pairedWith?: string
+  uncropped?: string
+  crop?: PhotoCrop
+  /** Card scans this page saved, replaced when the page is cropped or read again. */
+  savedPaths?: string[]
+  firstSeq?: number
+}
+
+/** Fractions of the picture cut off each side. */
+export interface PhotoCrop { left: number; top: number; right: number; bottom: number }
+
+const CROP_KEY = 'Emeralda.photoCrop'
+export const photoCrop = {
+  saved(): PhotoCrop | undefined { try { return JSON.parse(localStorage.getItem(CROP_KEY) ?? 'null') ?? undefined } catch { return undefined } },
+  save(crop: PhotoCrop) { try { localStorage.setItem(CROP_KEY, JSON.stringify(crop)) } catch {} },
+  /** Crop each new scan the same way as soon as it arrives. */
+  get auto(): boolean { return localStorage.getItem('Emeralda.photoCropAuto') === '1' },
+  set auto(on: boolean) { localStorage.setItem('Emeralda.photoCropAuto', on ? '1' : '0') }
+}
+
+export function cropDataURL(image: HTMLImageElement, crop: PhotoCrop, quality = 0.92): string {
+  const clamp = (v: number) => Math.max(0, Math.min(0.9, v || 0))
+  const x = Math.round(image.naturalWidth * clamp(crop.left))
+  const y = Math.round(image.naturalHeight * clamp(crop.top))
+  const w = Math.max(10, image.naturalWidth - x - Math.round(image.naturalWidth * clamp(crop.right)))
+  const h = Math.max(10, image.naturalHeight - y - Math.round(image.naturalHeight * clamp(crop.bottom)))
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  canvas.getContext('2d')!.drawImage(image, x, y, w, h, 0, 0, w, h)
+  return canvas.toDataURL('image/jpeg', quality)
 }
 
 export interface ScanCard {
@@ -345,8 +375,17 @@ class ScanStore extends Observable {
   async addFiles(files: { name: string; dataURL: string; scan?: ScanPage; path?: string }[]) {
     for (const file of files) {
       try {
-        const image = await loadImage(file.dataURL)
+        let dataURL = file.dataURL
+        let uncropped: string | undefined
+        const autoCrop = file.scan && photoCrop.auto ? photoCrop.saved() : undefined
+        if (autoCrop) {
+          uncropped = dataURL
+          dataURL = cropDataURL(await loadImage(dataURL), autoCrop)
+        }
+        const image = await loadImage(dataURL)
         const photo: ScanPhoto = {
+          uncropped,
+          crop: autoCrop,
           id: newID(),
           name: file.name.replace(/\.[^.]+$/, ''),
           source: scaled(image, 1568),
@@ -356,7 +395,7 @@ class ScanStore extends Observable {
           status: { kind: 'queued' },
           cardIDs: [],
           tokens: 0,
-          full: file.scan ? file.dataURL : undefined,
+          full: file.scan ? dataURL : undefined,
           scan: file.scan
         }
         this.images.set(photo.id, await loadImage(photo.source))
@@ -367,6 +406,34 @@ class ScanStore extends Observable {
     sound.play('whoosh')
     this.changed()
     this.pump()
+  }
+
+  /** Crops photos (from their uncropped originals, so a crop can be redone) and identifies them again. */
+  async cropPhotos(ids: string[], crop: PhotoCrop | null) {
+    photoCrop.save(crop ?? { left: 0, top: 0, right: 0, bottom: 0 })
+    for (const id of ids) {
+      const photo = this.photos.find((p) => p.id === id)
+      if (!photo || statusBusy(photo.status) && photo.status.kind !== 'queued' && photo.status.kind !== 'done') continue
+      const original = photo.uncropped ?? photo.full ?? photo.source
+      const image = await loadImage(original)
+      const dataURL = crop ? cropDataURL(image, crop) : original
+      const cropped = await loadImage(dataURL)
+      const source = scaled(cropped, 1568)
+      this.images.set(id, await loadImage(source))
+      this.patch(id, {
+        uncropped: crop ? original : undefined, crop: crop ?? undefined,
+        full: photo.full || photo.scan ? dataURL : undefined,
+        source, preview: scaled(cropped, 240, 0.8), width: cropped.naturalWidth, height: cropped.naturalHeight,
+        pairedWith: undefined
+      })
+      this.retry(id)
+    }
+  }
+
+  /** The picture to crop from: the uncropped original. */
+  originalOf(id: string): string | undefined {
+    const photo = this.photos.find((p) => p.id === id)
+    return photo ? photo.uncropped ?? photo.full ?? photo.source : undefined
   }
 
   retry(id: string, method?: 'offline' | 'claude') {
@@ -515,7 +582,10 @@ class ScanStore extends Observable {
       const source = await imageDataFromSource(photo.source)
       const k = full.width / source.width
       const border = Math.round((photo.scan.borderMm * photo.scan.dpi) / 25.4)
-      let seq = scanner.nextSeq
+      if (photo.savedPaths?.length) await bridge.deleteOwnFiles(photo.savedPaths)
+      const first = photo.firstSeq ?? scanner.nextSeq
+      let seq = first
+      const saved: string[] = []
       for (const cardID of photo.cardIDs) {
         const card = this.cards.get(cardID)
         if (!card?.corners) continue
@@ -524,8 +594,10 @@ class ScanStore extends Observable {
         const stem = `${String(seq).padStart(3, '0')} ${chosen?.name ?? card.read.name} - ${chosen?.set.name ?? card.read.set_name ?? ''} ${card.read.number ?? ''}`.trim()
         const path = await bridge.saveImageTo(imageDataToJPEG(cropWithBorder(full, corners, border)), photo.scan.dir, stem)
         this.patchCard(cardID, { photoPaths: [path] })
+        saved.push(path)
         seq++
       }
+      this.patch(photoID, { savedPaths: saved, firstSeq: first })
       scanner.nextSeq = Math.max(scanner.nextSeq, seq)
     } catch (error: any) {
       this.patch(photoID, { notes: `Couldn’t save the scans: ${error?.message ?? error}` })
@@ -550,6 +622,9 @@ class ScanStore extends Observable {
         return Math.abs(ay - by) > tall * 0.5 ? ay - by : (b[0][0] + b[2][0]) - (a[0][0] + a[2][0])
       })
       const border = Math.round((photo.scan!.borderMm * photo.scan!.dpi) / 25.4)
+      const previous = this.photos.find((p) => p.id === photo.id)?.savedPaths
+      if (previous?.length) await bridge.deleteOwnFiles(previous)
+      const backPaths: string[] = []
       let saved = 0
       for (let i = 0; i < Math.min(cards.length, mirrored.length); i++) {
         const front = cards[i]
@@ -557,12 +632,15 @@ class ScanStore extends Observable {
         let paths = front.photoPaths
         if (front.photoPaths[0]) {
           const stem = front.photoPaths[0].split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '') + ' back'
-          paths = [...front.photoPaths.slice(0, 1), await bridge.saveImageTo(crop, photo.scan!.dir, stem)]
+          const backPath = await bridge.saveImageTo(crop, photo.scan!.dir, stem)
+          paths = [...front.photoPaths.slice(0, 1), backPath]
+          backPaths.push(backPath)
           saved++
         }
         this.patchCard(front.id, { backCrop: crop, photoPaths: paths })
       }
       this.patch(fronts.id, { pairedWith: photo.id })
+      this.patch(photo.id, { savedPaths: backPaths })
       this.patch(photo.id, { status: { kind: 'done' }, notes: `Backs of “${fronts.name}” (${saved} saved).` })
     })().catch((error) => this.patch(photo.id, { status: { kind: 'failed', message: error?.message ?? String(error) } }))
     return true

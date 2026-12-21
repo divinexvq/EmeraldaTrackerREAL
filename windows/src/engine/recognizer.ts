@@ -393,11 +393,18 @@ let imageDataFromURL = browserDecode
 export function setImageDecoder(decode: (dataURL: string) => Promise<ImageData>) { imageDataFromURL = decode }
 
 async function browserDecode(dataURL: string): Promise<ImageData> {
-  const bitmap = await createImageBitmap(await (await fetch(dataURL)).blob())
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
-  const g = canvas.getContext('2d')!
+  const bitmap = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => resolve(image)
+    image.onerror = () => reject(new Error('This picture couldn’t be opened.'))
+    image.src = dataURL
+  })
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.naturalWidth
+  canvas.height = bitmap.naturalHeight
+  const g = canvas.getContext('2d', { willReadFrequently: true })!
   g.drawImage(bitmap, 0, 0)
-  return g.getImageData(0, 0, bitmap.width, bitmap.height)
+  return g.getImageData(0, 0, canvas.width, canvas.height)
 }
 
 function rgbToMat(cv: any, img: RGBImage) {

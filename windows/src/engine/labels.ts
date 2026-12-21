@@ -142,7 +142,8 @@ function loadImage(src: string): Promise<ImageBitmap | null> {
   let hit = imageCache.get(src)
   if (!hit) {
     const url = src.startsWith('data:') ? src : `data:image/png;base64,${src}`
-    hit = fetch(url).then((r) => r.blob()).then((b) => createImageBitmap(b)).catch(() => null)
+    hit = new Promise<HTMLImageElement>((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = url })
+      .then((i) => createImageBitmap(i)).catch(() => null)
     imageCache.set(src, hit)
     if (imageCache.size > 40) imageCache.delete(imageCache.keys().next().value!)
   }
