@@ -393,7 +393,7 @@ enum CardRecognizer {
         if let hit = await cache.get(id) { return hit }
         for large in [true, false] {
             var request = URLRequest(url: imageURL(id, large: large))
-            request.timeoutInterval = 20
+            request.timeoutInterval = 10
             request.setValue("https://www.tcgplayer.com/", forHTTPHeaderField: "Referer")
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200,

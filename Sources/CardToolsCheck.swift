@@ -35,12 +35,16 @@ enum CardToolsCheck {
             return 1
         }
         guard let data = store.data else { return 1 }
+        setvbuf(stdout, nil, _IOLBF, 0)
         print("index: \(data.ids.count) cards")
         let photos = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".jpg") }.sorted()
         for name in photos {
             guard let source = CGImageSourceCreateWithURL(dir.appendingPathComponent(name) as CFURL, nil),
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
-            let start = Date()
+            var start = Date()
+            let quick = await CardRecognizer.identify(photo: image, index: data, check: false)
+            print("\(name) fingerprints only (\(String(format: "%.1f", Date().timeIntervalSince(start)))s): " + quick.map { $0.matches.first.map { "\($0.card.name) \($0.card.number) [\($0.card.set)] \(Int($0.hash)) \($0.confidence.rawValue)" } ?? ($0.isBack ? "back" : "none") }.joined(separator: " | "))
+            start = Date()
             let found = await CardRecognizer.identify(photo: image, index: data)
             let summary = found.map { f -> String in
                 if f.isBack { return "back" }
