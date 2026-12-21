@@ -260,6 +260,8 @@ final class ListingStore {
     var options = EbayOptions() { didSet { saveOptions() } }
     private(set) var exporting = false
     private(set) var progress = ""
+    /// iPhone: the eBay list opens as a sheet.
+    var showList = false
 
     private static let draftsKey = "Emeralda.ebayDrafts"
     private static let optionsKey = "Emeralda.ebayListing"

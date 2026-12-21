@@ -40,6 +40,8 @@ final class LabelStore {
     private(set) var log: [String] = []
     /// Price labels waiting for the print sheet (from Inventory, the inspector or Photo ID).
     var request: PriceLabelRequest?
+    /// iPhone: the label maker opens as a sheet.
+    var showDesigner = false
 
     private static let key = "Emeralda.labels"
 

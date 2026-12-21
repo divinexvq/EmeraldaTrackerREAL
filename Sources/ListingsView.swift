@@ -36,7 +36,7 @@ struct ListingsView: View {
             if store.drafts.isEmpty {
                 EmptyState(title: "Nothing to list yet",
                            message: "In Inventory or a card’s details choose “List on eBay”, or add cards from Photo ID. Scanned cards bring their scans along as listing photos.",
-                           button: "Go to Inventory", symbol: "bag") { session.section = .inventory }
+                           button: "Go to Inventory", symbol: "bag") { ListingStore.shared.showList = false; session.section = .inventory }
                     .padding(28)
                 Spacer()
             } else {
