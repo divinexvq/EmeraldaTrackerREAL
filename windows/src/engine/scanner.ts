@@ -76,7 +76,11 @@ class ScannerStore extends Observable {
     }
   }
 
-  stop() { bridge.stopScan() }
+  stop() {
+    this.message = 'Stopping after this page…'
+    this.changed()
+    bridge.stopScan()
+  }
 
   private sideForPage(n: number): 'front' | 'back' | 'detect' {
     if (this.settings.sides === 'alternate') return n % 2 === 1 ? 'front' : 'back'

@@ -163,11 +163,24 @@ async function listScanners(): Promise<{ id: string; name: string }[]> {
 }
 
 let scanning: ReturnType<typeof powershell> | null = null
+const stopFile = () => path.join(scanTemp(), 'stop-scan')
+
+/** Finishes the page being scanned, then stops: ending the helper mid-page can leave the scanner locked as "busy". */
+async function stopScan() {
+  const child = scanning
+  if (!child) return
+  await fs.writeFile(stopFile(), '').catch(() => undefined)
+  setTimeout(() => { if (scanning === child) child.kill() }, 20000)
+}
+
+// Never leave a helper holding the scanner when the app closes or restarts for an update.
+process.on('exit', () => { scanning?.kill() })
 
 async function scan(send: (channel: string, payload: unknown) => void, options: { device: string; dpi: number; duplex: boolean }) {
   if (scanning) throw new Error('A scan is already running.')
   await fs.mkdir(scanTemp(), { recursive: true })
-  const child = powershell(['-Mode', 'scan', '-Device', options.device, '-Dpi', String(options.dpi), '-Gray', '0', '-Duplex', options.duplex ? '1' : '0', '-Size', 'A4', '-OutDir', scanTemp()])
+  await fs.rm(stopFile(), { force: true })
+  const child = powershell(['-Mode', 'scan', '-Device', options.device, '-Dpi', String(options.dpi), '-Gray', '0', '-Duplex', options.duplex ? '1' : '0', '-Size', 'A4', '-OutDir', scanTemp(), '-StopFile', stopFile()])
   scanning = child
   let buffer = ''
   let pages = 0
@@ -355,7 +368,7 @@ export function registerExtras(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('picturesFolder', () => path.join(app.getPath('pictures'), 'Card scans'))
   ipcMain.handle('listScanners', () => listScanners())
   ipcMain.handle('scan', (_e, options) => scan(send, options))
-  ipcMain.handle('stopScan', () => { scanning?.kill(); scanning = null })
+  ipcMain.handle('stopScan', () => stopScan())
   ipcMain.handle('uploadPhoto', (_e, file: string, userhash: string) => uploadPhoto(file, userhash))
   // Only card scans this app saved are passed here (when a page is cropped or read again).
   ipcMain.handle('deleteOwnFiles', async (_e, paths: string[]) => {

@@ -36,6 +36,21 @@ jobs:
       - name: Engine tests (library, prices, search, sync format)
         run: npm test
 
+      - name: Check the scanner script
+        shell: powershell
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\resources\wia-bridge.ps1", [ref]$null, [ref]$errors)
+          if ($errors.Count) { $errors | ForEach-Object { Write-Host $_ }; exit 1 }
+          # Load and run the helper functions on a machine with no scanner.
+          $src = Get-Content -Raw -Encoding UTF8 resources\wia-bridge.ps1
+          $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
+          $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }
+          Write-Host (BusyText)
+          EndLeftovers
+          Write-Host 'SCANNER_SCRIPT_OK'
+          exit 0
+
       - name: Build installer
         env:
           BUILD_NUMBER: ${{ github.run_number }}

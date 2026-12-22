@@ -1,4 +1,4 @@
-﻿param([string]$Mode = 'list', [string]$Device = '', [int]$Dpi = 200, [int]$Gray = 0, [int]$Duplex = 0, [string]$Size = 'A4', [string]$OutDir = '', [int]$FullLength = 0)
+﻿param([string]$Mode = 'list', [string]$Device = '', [int]$Dpi = 200, [int]$Gray = 0, [int]$Duplex = 0, [string]$Size = 'A4', [string]$OutDir = '', [int]$FullLength = 0, [string]$StopFile = '')
 # Scans every sheet in the feeder through Windows WIA and prints PAGE<tab>path for each saved JPEG.
 # Used by ScanJet Scanner.exe and the Card Identifier.
 $ErrorActionPreference = 'Stop'
@@ -16,7 +16,34 @@ function HR($err) {
 }
 function SetP($owner, [int]$id, $v) { try { $owner.Properties.Item("$id").Value = $v } catch {} }
 
+# Other programs on this PC that are open and can hold the scanner.
+function Holders() {
+  $names = @()
+  foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+    if ($p.Id -eq $PID) { continue }
+    if ($p.ProcessName -match '^(HPScan|HP.*Scan.*|ScanJet.*|WFS|wiaacmgr|NAPS2.*|Card Identifier.*)$') { $names += $p.ProcessName }
+  }
+  return @($names | Select-Object -Unique)
+}
+function BusyText() {
+  $open = @(Holders)
+  if ($open.Count) { return 'The scanner is busy. These are open and may be using it: ' + ($open -join ', ') + '. Close them and scan again. If it stays busy, turn the scanner off, wait 10 seconds and turn it on.' }
+  return 'The scanner is busy and did not free up. Close any other scanning app (HP Scan, ScanJet Scanner, Card Identifier), then turn the scanner off, wait 10 seconds and turn it on.'
+}
+# A scan helper left behind by this app (closed or updated mid-scan) keeps the scanner locked. Only this copy's own helpers are ended.
+function EndLeftovers() {
+  try {
+    $me = $PSCommandPath
+    foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'")) {
+      if ($p.ProcessId -ne $PID -and $p.CommandLine -and $p.CommandLine.Contains($me) -and $p.CommandLine -match '-Mode"?\s+"?scan') {
+        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+      }
+    }
+  } catch {}
+}
+
 try {
+  if ($Mode -eq 'scan') { EndLeftovers }
   $dm = New-Object -ComObject WIA.DeviceManager
   if ($Mode -eq 'list') {
     foreach ($d in $dm.DeviceInfos) {
@@ -28,7 +55,16 @@ try {
   $info = $null
   foreach ($d in $dm.DeviceInfos) { if ($d.DeviceID -eq $Device) { $info = $d } }
   if (-not $info) { throw 'Scanner not found. Is it switched on and plugged in?' }
-  $dev = $info.Connect()
+  # Busy often clears by itself (the scanner waking up, or the last scan finishing): keep trying for about 15 seconds.
+  $dev = $null
+  for ($try = 1; -not $dev; $try++) {
+    try { $dev = $info.Connect() } catch {
+      if ((HR $_) -ne -2145320954) { throw }
+      if ($StopFile -and (Test-Path -LiteralPath $StopFile)) { Say "DONE`t0"; exit 0 }
+      if ($try -ge 6) { throw (BusyText) }
+      Start-Sleep -Seconds 3
+    }
+  }
   if ($Duplex) { SetP $dev 3088 5 } else { SetP $dev 3088 1 }
   SetP $dev 3096 1
   $item = $dev.Items.Item(1)
@@ -59,7 +95,9 @@ try {
   $fmtIdx = 0
   # drivers differ: try default format, then BMP, then JPEG
   $fmts = @('', '{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}', '{B96B3CAE-0728-11D3-9D7B-0000F81EF32E}')
+  $waits = 0
   for ($i = 1; $i -le 500; $i++) {
+    if ($StopFile -and (Test-Path -LiteralPath $StopFile)) { break }
     try {
       $img = $null
       while ($true) {
@@ -67,7 +105,9 @@ try {
           if ($fmtIdx -eq 0) { $img = $item.Transfer() } else { $img = $item.Transfer($fmts[$fmtIdx]) }
           break
         } catch {
-          if ((HR $_) -eq -2145320949 -and $n -eq 0 -and $fmtIdx -lt 2) { $fmtIdx++ } else { throw }
+          if ((HR $_) -eq -2145320949 -and $n -eq 0 -and $fmtIdx -lt 2) { $fmtIdx++ }
+          elseif ((HR $_) -eq -2145320954 -and $n -eq 0 -and $waits -lt 5) { $waits++; Start-Sleep -Seconds 3 }
+          else { throw }
         }
       }
     } catch {
@@ -79,7 +119,7 @@ try {
       if ($n -gt 0 -and $hr -ne -2145320958) { break }
       if ($hr -eq -2145320958) { throw 'Paper jam. Clear it and scan the remaining pages.' }
       if ($hr -eq -2145320938) { throw 'The scanner cover is open.' }
-      if ($hr -eq -2145320954) { throw 'The scanner is busy. Close HP Scan or other scanning apps and try again.' }
+      if ($hr -eq -2145320954) { throw (BusyText) }
       if ($hr -eq -2145320955) { throw "The scanner isn't responding. Check the USB cable and that it's switched on." }
       throw ('Scan failed: ' + $_.Exception.Message + ' (code 0x' + ('{0:X8}' -f $hr) + ')')
     }

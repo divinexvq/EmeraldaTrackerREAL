@@ -157,7 +157,7 @@ export function ScannerSheet({ onClose }: { onClose: () => void }) {
           {s.dir && <button className="btn small no-drag" onClick={() => bridge.openPath(s.dir)}>Open</button>}
         </div>
       </div>
-      {scanner.message && <div className={`small ${/error|fail|no scanner|couldn|isn/i.test(scanner.message) ? 'down' : 'muted'}`}>{scanner.message}</div>}
+      {scanner.message && <div className={`small ${/error|fail|no scanner|couldn|isn|busy/i.test(scanner.message) ? 'down' : 'muted'}`}>{scanner.message}</div>}
       <div className="form-row"><span title="Set the crop with Crop in Photo ID">Crop each new scan like the last crop{photoCrop.saved() ? '' : ' (none set yet)'}</span><Toggle on={autoCrop} onChange={(v) => { setAutoCrop(v); photoCrop.auto = v }} /></div>
       <Eyebrow>Next card number: {String(scanner.nextSeq).padStart(3, '0')}</Eyebrow>
       <div className="row" style={{ justifyContent: 'flex-end' }}>
