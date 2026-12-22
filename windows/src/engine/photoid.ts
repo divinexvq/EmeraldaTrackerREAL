@@ -1,6 +1,7 @@
 import { bridge } from './bridge'
 import { coreName } from './catalog'
 import { bestPrice, CardCondition, priceMap, RemoteCard, SlabGrade, VariantName, SLAB_GRADES } from './models'
+import { sharePhotos } from './listings'
 import { scanner } from './scanner'
 import { session } from './session'
 import { settings } from './settings'
@@ -426,8 +427,7 @@ class ScanStore extends Observable {
       this.patch(id, {
         uncropped: crop ? original : undefined, crop: crop ?? undefined,
         full: photo.full || photo.scan ? dataURL : undefined,
-        source, preview: scaled(cropped, 240, 0.8), width: cropped.naturalWidth, height: cropped.naturalHeight,
-        pairedWith: undefined
+        source, preview: scaled(cropped, 240, 0.8), width: cropped.naturalWidth, height: cropped.naturalHeight
       })
       this.retry(id)
     }
@@ -470,10 +470,36 @@ class ScanStore extends Observable {
     this.changed()
   }
 
+  /** Names a card by its page and place on it, so it stays the same card when the page is read or cropped again. */
+  keyOf(card: ScanCard): string {
+    const photo = this.photos.find((p) => p.id === card.photoID)
+    // A camera photo of several cards has a picture per card, and their order can change when it's read again.
+    if (photo && !photo.scan && photo.cardIDs.length > 1) return card.id
+    return `${card.photoID}:${Math.max(0, photo?.cardIDs.indexOf(card.id) ?? 0)}`
+  }
+
+  async savePhotosAgain(photoID: string) {
+    await this.saveCardPhotos(photoID)
+    const photo = this.photos.find((p) => p.id === photoID)
+    if (photo?.cardIDs.every((id) => this.cards.get(id)?.photoPaths.length)) session.showBanner('Photo saved.', false, 'success')
+  }
+
+  /** Saves a picture, trying again if the drive or an antivirus has it busy, then in the app's own folder if the scan folder can't be written. */
+  private async keepPicture(picture: string, dir: string | undefined, stem: string): Promise<string> {
+    let last: any
+    if (dir) for (let attempt = 0; attempt < 3; attempt++) {
+      try { return await bridge.saveImageTo(picture, dir, stem) } catch (error) { last = error }
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))
+    }
+    try { return await bridge.savePhoto(picture, stem) } catch (error) { throw last ?? error }
+  }
+
   private patchCard(id: string, change: Partial<ScanCard>) {
     const card = this.cards.get(id)
     if (!card) return
-    this.cards.set(id, { ...card, ...change })
+    const next = { ...card, ...change }
+    this.cards.set(id, next)
+    if (change.photoPaths) sharePhotos(this.keyOf(next), next.photoPaths)
     this.changed()
   }
 
@@ -584,12 +610,15 @@ class ScanStore extends Observable {
     if (photo.scan && photo.full) return this.saveScanCrops(photoID)
     for (const cardID of photo.cardIDs) {
       const card = this.cards.get(cardID)
-      if (!card?.crop || card.photoPaths.length) continue
+      if (!card || card.photoPaths.length) continue
+      const picture = card.crop ?? photo.source
       const chosen = chosenCard(card)
       try {
-        const path = await bridge.savePhoto(card.crop, `${chosen?.name ?? card.read.name} - ${chosen?.set.name ?? card.read.set_name ?? ''} ${card.read.number ?? ''}`.trim())
+        const path = await this.keepPicture(picture, undefined, `${chosen?.name ?? card.read.name} - ${chosen?.set.name ?? card.read.set_name ?? ''} ${card.read.number ?? ''}`.trim())
         if (path) this.patchCard(cardID, { photoPaths: [path] })
-      } catch {}
+      } catch (error: any) {
+        session.showBanner(`Couldn’t save a photo of ${card.read.name}: ${error?.message ?? error}`, true)
+      }
     }
   }
 
@@ -599,55 +628,53 @@ class ScanStore extends Observable {
     const photo = this.photos.find((p) => p.id === photoID)
     if (!photo?.scan || !photo.full) return
     try {
-      if (photo.savedPaths?.length) await bridge.deleteOwnFiles(photo.savedPaths)
       const cards = photo.cardIDs.map((id) => this.cards.get(id)).filter((c): c is ScanCard => !!c)
-      if (!cards.length) { this.patch(photoID, { savedPaths: [] }); return }
+      if (!cards.length) return
+      if (photo.savedPaths?.length) await bridge.deleteOwnFiles(photo.savedPaths)
       const seq = photo.firstSeq ?? scanner.nextSeq
       const first = cards[0]
       const chosen = chosenCard(first)
       const more = cards.length > 1 ? ` and ${cards.length - 1} more` : ''
       const stem = `${String(seq).padStart(3, '0')} ${chosen?.name ?? first.read.name} - ${chosen?.set.name ?? first.read.set_name ?? ''} ${first.read.number ?? ''}`.trim() + more
-      const path = await bridge.saveImageTo(photo.full, photo.scan.dir, stem)
+      const path = await this.keepPicture(photo.full, photo.scan.dir, stem)
+      // Read or cropped again after its back was scanned: keep the back with it.
+      const back = this.photos.find((p) => p.id === photo.pairedWith && p.scan?.side === 'back')
+      const paths = [path, ...(back?.savedPaths ?? [])]
       for (const c of cards) {
         // One card on the page: show the page itself as its picture, exactly as saved.
-        this.patchCard(c.id, cards.length === 1 ? { photoPaths: [path], crop: photo.source } : { photoPaths: [path] })
+        this.patchCard(c.id, { photoPaths: paths, ...(cards.length === 1 ? { crop: photo.source } : {}), ...(back ? { backCrop: back.source } : {}) })
       }
       this.patch(photoID, { savedPaths: [path], firstSeq: seq })
       scanner.nextSeq = Math.max(scanner.nextSeq, seq + 1)
     } catch (error: any) {
       this.patch(photoID, { notes: `Couldn’t save the scan: ${error?.message ?? error}` })
+      session.showBanner(`Couldn’t save the scan “${photo.name}”: ${error?.message ?? error}`, true)
     }
   }
 
   /** A page of card backs: it goes with the page of fronts scanned before it, saved as that page's back. */
   private pairBacks(photo: ScanPhoto): boolean {
     const index = this.photos.findIndex((p) => p.id === photo.id)
-    const fronts = this.photos.slice(index + 1).find((p) => p.scan && p.scan.side !== 'back' && !p.pairedWith && p.cardIDs.length)
-    if (!fronts || !photo.full) return false
+    // The page of fronts it was with before, or else the page scanned just before it. Never one further back: if that
+    // page couldn't be read, its back waits for it instead of going to another card.
+    const fronts = this.photos.find((p) => p.id === photo.pairedWith) ?? this.photos.slice(index + 1).find((p) => p.scan && p.scan.side !== 'back')
+    if (!fronts || (fronts.pairedWith && fronts.pairedWith !== photo.id) || !photo.full) return false
     this.patch(photo.id, { status: { kind: 'looking' }, pairedWith: fronts.id })
     ;(async () => {
       const previous = this.photos.find((p) => p.id === photo.id)?.savedPaths
       if (previous?.length) await bridge.deleteOwnFiles(previous)
-      const cards = fronts.cardIDs.map((id) => this.cards.get(id)).filter((c): c is ScanCard => !!c)
-      const frontPath = fronts.savedPaths?.[0] ?? cards[0]?.photoPaths[0]
-      const backPaths: string[] = []
-      let backPath: string | undefined
-      if (frontPath) {
-        const stem = frontPath.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '') + ' back'
-        backPath = await bridge.saveImageTo(photo.full!, photo.scan!.dir, stem)
-        backPaths.push(backPath)
-      }
-      for (const front of cards) {
-        const paths = backPath ? [...front.photoPaths.slice(0, 1), backPath] : front.photoPaths
-        this.patchCard(front.id, { backCrop: photo.source, photoPaths: paths })
-        // The front may already be in the bundle: give that line the back photo too.
-        if (front.photoPaths[0]) for (const line of session.bundleLines) {
-          if (line.photoPaths?.[0] === front.photoPaths[0]) session.updateBundleLine(line.id, (l) => ({ ...l, photoPaths: paths }))
-        }
+      const stem = (fronts.savedPaths?.[0]?.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '') ?? fronts.name) + ' back'
+      const backPath = await this.keepPicture(photo.full!, photo.scan!.dir, stem)
+      const backPaths = [backPath]
+      // Look the cards up only now: the page may have been read again while the back was being saved.
+      const page = this.photos.find((p) => p.id === fronts.id)
+      for (const cardID of page?.cardIDs ?? []) {
+        const front = this.cards.get(cardID)
+        if (front) this.patchCard(cardID, { backCrop: photo.source, ...(page?.savedPaths?.[0] ? { photoPaths: [page.savedPaths[0], backPath] } : {}) })
       }
       this.patch(fronts.id, { pairedWith: photo.id })
       this.patch(photo.id, { savedPaths: backPaths })
-      this.patch(photo.id, { status: { kind: 'done' }, notes: `Back of “${fronts.name}”${backPath ? ', saved' : ''}.` })
+      this.patch(photo.id, { status: { kind: 'done' }, notes: `Back of “${fronts.name}”, saved.` })
     })()
       .catch((error) => this.patch(photo.id, { status: { kind: 'failed', message: error?.message ?? String(error) } }))
       // Scanned pages wait for each other, so start the next one now this page is finished.

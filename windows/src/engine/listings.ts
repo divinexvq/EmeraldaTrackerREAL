@@ -4,6 +4,8 @@ import { audListPrice, lotSKU } from './labelstore'
 import { library } from './library'
 import { PortfolioMath } from './math'
 import { bestPrice, isJapanese, Lot, priceMap, RemoteCard, resolveCondition, TCGPrice, VariantName } from './models'
+import { cardIndex } from './recognizer'
+import { session } from './session'
 import { newID, Observable } from './util'
 
 // The eBay list: cards waiting to be listed, with their price, condition and photos.
@@ -27,6 +29,7 @@ export interface ListingDraft {
   photoURLs: string[] // already hosted (lot photos)
   image?: string
   sku?: string
+  scanKey?: string // the scanned page this card came from
 }
 
 const KEY = 'Emeralda.ebayDrafts'
@@ -39,8 +42,14 @@ const hosted = {
   all(): Record<string, string> {
     try { return JSON.parse(localStorage.getItem(HOSTED_KEY) ?? '{}') } catch { return {} }
   },
+  /** Links that were replaced because the photo was cropped or scanned again. */
+  old(): string[] {
+    try { return JSON.parse(localStorage.getItem(HOSTED_KEY + '.old') ?? '[]') } catch { return [] }
+  },
   set(path: string, url: string) {
     const all = hosted.all()
+    if (all[path] === url) return
+    if (all[path]) try { localStorage.setItem(HOSTED_KEY + '.old', JSON.stringify([...hosted.old(), all[path]])) } catch {}
     all[path] = url
     try { localStorage.setItem(HOSTED_KEY, JSON.stringify(all)) } catch {}
   }
@@ -58,6 +67,29 @@ export const lotPhotos = {
     else delete all[lotID]
     try { localStorage.setItem(PHOTO_KEY, JSON.stringify(all)) } catch {}
   }
+}
+
+/** Japanese or not, from the card index (or the set code when the index isn't there). */
+export function isJapaneseProduct(cardID: string, set: string): boolean {
+  const known = cardIndex.cards.get(cardID)
+  if (known) return known.jp
+  return /japan/i.test(set) || /^(SV\d+[a-z]|SV-P|S\d+[a-z]?|S-P|M\d+[a-z]?|M-P|SM\d+[a-z+]?|SM-P):/i.test(set)
+}
+
+/** Which scanned page an inventory lot came from, so photos saved later still reach it. */
+const lotScans = new Map<string, string>()
+export function linkScan(lotID: string, scanKey: string | undefined, paths: string[] | undefined) {
+  if (scanKey) lotScans.set(lotID, scanKey)
+  if (paths?.length) lotPhotos.set(lotID, paths)
+}
+
+/** A scanned card's photos were saved, replaced or joined by its back: pass them on to everywhere that card has gone. */
+export function sharePhotos(scanKey: string, paths: string[]) {
+  if (!paths.length) return
+  for (const line of session.bundleLines) if (line.scanKey === scanKey) session.updateBundleLine(line.id, (l) => ({ ...l, photoPaths: paths }))
+  const lots = new Set([...lotScans].filter(([, key]) => key === scanKey).map(([lot]) => lot))
+  for (const lot of lots) lotPhotos.set(lot, paths)
+  for (const d of listings.drafts) if (d.scanKey === scanKey || (d.lotID && lots.has(d.lotID))) listings.update(d.id, { photoPaths: paths })
 }
 
 class ListingStore extends Observable {
@@ -86,12 +118,16 @@ class ListingStore extends Observable {
 
   addLot(lot: Lot, quote?: TCGPrice) {
     const existing = this.drafts.find((d) => d.lotID === lot.id)
-    if (existing) return existing
+    if (existing) {
+      const paths = lotPhotos.get(lot.id)
+      if (!existing.photoPaths.length && paths.length) this.update(existing.id, { photoPaths: paths })
+      return existing
+    }
     const market = PortfolioMath.unitMarket(lot, quote)
     const draft: ListingDraft = {
       id: newID(), lotID: lot.id, cardID: lot.cardID, name: lot.name, set: lot.setName,
       number: lot.printedTotal && !lot.number.includes('/') ? `${lot.number}/${lot.printedTotal}` : lot.number,
-      rarity: lot.rarity, year: '', japanese: /japan/i.test(lot.setName), variant: lot.variant,
+      rarity: lot.rarity, year: '', japanese: isJapaneseProduct(lot.cardID, lot.setName), variant: lot.variant,
       price: audListPrice(lot.listPrice, market), quantity: lot.quantity,
       condition: lot.condition ? resolveCondition(lot.condition) : this.options.defaultCondition,
       photoPaths: lotPhotos.get(lot.id), photoURLs: lot.photos ?? [], image: lot.imageSmall, sku: lotSKU(lot)
@@ -101,7 +137,7 @@ class ListingStore extends Observable {
     return draft
   }
 
-  addCard(card: RemoteCard, options: { variant?: string; condition?: string; photoPaths?: string[]; quantity?: number } = {}) {
+  addCard(card: RemoteCard, options: { variant?: string; condition?: string; photoPaths?: string[]; quantity?: number; scanKey?: string } = {}) {
     const prices = priceMap(card)
     const variant = options.variant && prices[options.variant] ? options.variant : VariantName.defaultFor(card)
     const market = bestPrice(prices[variant])
@@ -110,11 +146,25 @@ class ListingStore extends Observable {
       number: card.set.printedTotal && card.number && !card.number.includes('/') ? `${card.number}/${card.set.printedTotal}` : card.number ?? '',
       rarity: card.rarity ?? '', year: (card.set.releaseDate ?? '').slice(0, 4), japanese: isJapanese(card), variant,
       price: audListPrice(undefined, market), quantity: options.quantity ?? 1,
-      condition: options.condition ?? this.options.defaultCondition, photoPaths: options.photoPaths ?? [], photoURLs: [], image: card.images?.small
+      condition: options.condition ?? this.options.defaultCondition, photoPaths: options.photoPaths ?? [], scanKey: options.scanKey, photoURLs: [], image: card.images?.small
     }
     this.drafts = [...this.drafts, draft]
     this.save()
     return draft
+  }
+
+  /** Puts right cards already on the list: their language, and photos that were saved after they were listed. */
+  async refresh() {
+    await cardIndex.load().catch(() => undefined)
+    let changed = false
+    this.drafts = this.drafts.map((d) => {
+      const japanese = d.japanese || isJapaneseProduct(d.cardID, d.set)
+      const saved = d.lotID && !d.photoPaths.length && !d.photoURLs.length ? lotPhotos.get(d.lotID) : []
+      if (japanese === d.japanese && !saved.length) return d
+      changed = true
+      return { ...d, japanese, photoPaths: saved.length ? saved : d.photoPaths }
+    })
+    if (changed) this.save()
   }
 
   update(id: string, change: Partial<ListingDraft>) {
@@ -139,14 +189,17 @@ class ListingStore extends Observable {
     this.changed()
     const problems: string[] = []
     try {
+      await this.refresh()
       const hash = await this.userhash()
       const items: ListingItem[] = []
-      const urls = new Map<string, string>(Object.entries(hosted.all()))
+      const known = hosted.all()
+      const urls = new Map<string, string>()
       // Every photo eBay needs has to be on the web: upload the ones that aren't yet.
-      const wanted = [...new Set(this.drafts.flatMap((d) => d.photoPaths))].filter((p) => !urls.has(p))
+      const wanted = [...new Set(this.drafts.flatMap((d) => d.photoPaths))]
       const paths: string[] = []
       for (const p of wanted) {
         if (await bridge.fileExists(p)) paths.push(p)
+        else if (known[p]) urls.set(p, known[p])
         else problems.push(`${p.split(/[\\/]/).pop()}: the photo file is gone`)
       }
       if (paths.length && !this.options.uploadPhotos) problems.push(`${paths.length} ${paths.length === 1 ? 'photo wasn’t' : 'photos weren’t'} uploaded (photo upload is off), so eBay can’t use them`)
@@ -167,8 +220,10 @@ class ListingStore extends Observable {
         }
       }
       await Promise.all([worker(), worker(), worker()])
+      const replaced = new Set(hosted.old())
       for (const d of this.drafts) {
-        const photos = [...new Set([...d.photoPaths.map((p) => urls.get(p)).filter((u): u is string => !!u), ...d.photoURLs])].slice(0, 24)
+        const photos = [...new Set([...d.photoPaths.map((p) => urls.get(p)).filter((u): u is string => !!u), ...d.photoURLs.filter((u) => !replaced.has(u))])].slice(0, 24)
+        if (!photos.length) problems.push(`${d.name}: no photos`)
         if (d.price === undefined) { problems.push(`${d.name}: no price, left out`); continue }
         items.push({ name: d.name, set: d.set, number: d.number, rarity: d.rarity, year: d.year, japanese: d.japanese, variant: d.variant, price: d.price, quantity: d.quantity, condition: d.condition, photos, sku: d.lotID ? lotSKU({ id: d.lotID }) : undefined })
         // Keep hosted photo URLs with the lot so every device (and the next export) has them.

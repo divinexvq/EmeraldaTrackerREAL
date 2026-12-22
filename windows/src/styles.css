@@ -255,6 +255,7 @@ button { cursor: pointer; }
 .slab .window img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .img-fade { opacity: 0; transition: opacity 0.35s ease; }
 .img-fade.loaded { opacity: 1; }
+.whole { display: block; width: 100%; height: auto; }
 .empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 60px 20px; }
 .empty .glyph { width: 64px; height: 64px; border-radius: 20px; display: flex; align-items: center; justify-content: center; background: var(--gold-dim); color: var(--gold); }
 .empty h3 { margin: 0; font: 600 19px var(--display); }

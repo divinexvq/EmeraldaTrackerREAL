@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { bridge } from '../engine/bridge'
+import { linkScan } from '../engine/listings'
 import { library } from '../engine/library'
 import { allocate, ListPrice, PortfolioMath, Share } from '../engine/math'
 import { bestPrice, CardCondition, conditionPrice, conditionShort, isJapanese, NEAR_MINT, priceMap, resolveGrade, SLAB_GRADES, SlabGrade, TCGPrice, VariantName, lotNumberLabel } from '../engine/models'
@@ -73,8 +74,11 @@ export function AddLotSheet() {
   const commit = () => {
     let destination = collectionID
     if (newName.trim()) destination = library.createCollection(newName) ?? destination
+    const before = new Set(library.lots.map((l) => l.id))
     const message = library.addLot({ card, variant, quantity, unitCost, collectionID: destination, acquiredAt, notes, condition, grade, market: grade === 'Raw' ? playedMarket : marketInput })
     if (message) {
+      const added = library.lots.find((l) => !before.has(l.id))
+      if (added && request.scan) linkScan(added.id, request.scan.key, request.scan.photoPaths)
       session.showBanner(message, false, 'coin')
       close()
     }

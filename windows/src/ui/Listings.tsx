@@ -35,7 +35,7 @@ function Row({ draft }: { draft: ListingDraft }) {
       <CardThumb src={draft.image} width={34} />
       <div style={{ minWidth: 0 }}>
         <div className="small ellipsis" style={{ fontWeight: 600 }} title={title}>{title}</div>
-        <div className="tiny faint ellipsis">{draft.set} · {draft.number}{draft.japanese ? ' · Japanese' : ''}</div>
+        <div className="tiny faint ellipsis">{!photos && <span className="down">No photos · </span>}{draft.set} · {draft.number}{draft.japanese ? ' · Japanese' : ''}</div>
       </div>
       <Select value={draft.condition} onChange={(v) => listings.update(draft.id, { condition: v })} options={CONDITION_OPTIONS} />
       <Counter value={draft.quantity} min={1} max={99} onChange={(v) => listings.update(draft.id, { quantity: v })} suffix="×" />
@@ -54,6 +54,7 @@ function Row({ draft }: { draft: ListingDraft }) {
 export function Listings() {
   useStores(listings)
   const [options, setOptions] = useState(false)
+  useEffect(() => { listings.refresh() }, [])
   const missing = listings.drafts.filter((d) => d.price === undefined).length
   const noPhotos = listings.drafts.filter((d) => !d.photoPaths.length && !d.photoURLs.length).length
   return (

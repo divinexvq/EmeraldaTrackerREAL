@@ -11,11 +11,11 @@ import { newID, Observable, plural } from './util'
 
 export interface SearchSuggestion { kind: 'pokemon' | 'set' | 'owned' | 'recent'; title: string; detail: string }
 
-export interface BundleLine { id: string; card: RemoteCard; variant: string; quantity: number; estimate?: number; condition?: string; grade?: string; photoPaths?: string[] }
+export interface BundleLine { id: string; card: RemoteCard; variant: string; quantity: number; estimate?: number; condition?: string; grade?: string; photoPaths?: string[]; scanKey?: string }
 export interface TradeLine { id: string; card: RemoteCard; variant: string; quantity: number; estimate?: number; condition?: string }
 export interface TradeOffer { id: string; quantity: number; estimate?: number }
 
-export interface AddRequest { id: string; card: RemoteCard; variant: string; condition: CardCondition; grade: SlabGrade }
+export interface AddRequest { id: string; card: RemoteCard; variant: string; condition: CardCondition; grade: SlabGrade; scan?: { key: string; photoPaths: string[] } }
 
 export const publishedMarket = (card: RemoteCard, variant: string) => {
   const market = priceMap(card)[variant]?.market ?? 0
@@ -276,9 +276,9 @@ export class Session extends Observable {
     this.changed()
   }
 
-  beginAdd(card: RemoteCard, variant?: string, condition: CardCondition = NEAR_MINT, grade: SlabGrade = 'Raw') {
+  beginAdd(card: RemoteCard, variant?: string, condition: CardCondition = NEAR_MINT, grade: SlabGrade = 'Raw', scan?: AddRequest['scan']) {
     this.detailCache.set(card.id, card)
-    this.addRequest = { id: newID(), card, variant: variant ?? VariantName.defaultFor(card), condition, grade }
+    this.addRequest = { id: newID(), card, variant: variant ?? VariantName.defaultFor(card), condition, grade, scan }
     this.changed()
   }
 
@@ -299,14 +299,14 @@ export class Session extends Observable {
     if (notify) this.changed()
   }
 
-  addToBundle(card: RemoteCard, variant?: string, market?: number, extras: { condition?: string; grade?: string; photoPaths?: string[] } = {}) {
+  addToBundle(card: RemoteCard, variant?: string, market?: number, extras: { condition?: string; grade?: string; photoPaths?: string[]; scanKey?: string } = {}) {
     this.detailCache.set(card.id, card)
     this.bundleOpen = true
     if (this.tradeOpen) this.closeTrade(false)
     if (this.section !== 'photo') this.section = 'research'
     const chosen = variant ?? VariantName.defaultFor(card)
     // A scanned card keeps its own line (and its own photos): it's that copy, not just another of the same card.
-    const index = extras.photoPaths?.length ? -1 : this.bundleLines.findIndex((l) => l.card.id === card.id && l.variant === chosen && !l.photoPaths?.length)
+    const index = extras.scanKey || extras.photoPaths?.length ? -1 : this.bundleLines.findIndex((l) => l.card.id === card.id && l.variant === chosen && !l.scanKey && !l.photoPaths?.length)
     if (index >= 0) {
       const line = { ...this.bundleLines[index], quantity: Math.min(500, this.bundleLines[index].quantity + 1) }
       if (line.estimate === undefined && market && market > 0) line.estimate = market

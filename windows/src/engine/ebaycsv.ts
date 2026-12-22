@@ -139,7 +139,10 @@ function features(item: ListingItem) {
 }
 
 export function listingTitle(item: ListingItem) {
-  const parts = ['Pokemon', cardName(item.name), item.number, setName(item.set), item.japanese ? 'Japanese' : 'English', parallel(item).replace('Alternate Art', '').trim(), features(item)]
+  // TCGplayer puts the number in some names ("Dewgong - 097/094"): say it once, as printed on the card.
+  const inName = /^(.*?)\s+-\s+([A-Za-z]*\d\w*\/\w+)(\s*\(.*\))?$/.exec(item.name)
+  const name = inName ? inName[1] + (inName[3] ?? '') : item.name
+  const parts = ['Pokemon', cardName(name), inName ? inName[2] : item.number, setName(item.set), item.japanese ? 'Japanese' : 'English', parallel(item).replace('Alternate Art', '').trim(), features(item)]
   let t = parts.filter(Boolean).join(' ')
   if (t.length > 80) for (const drop of [5, 6, 4]) {
     if (t.length > 80 && parts[drop]) { parts[drop] = ''; t = parts.filter(Boolean).join(' ') }

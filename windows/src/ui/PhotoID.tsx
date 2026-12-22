@@ -227,8 +227,9 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
       <div className="col" style={{ width: 220, flex: 'none', gap: 10 }}>
         {card.crop && <div><Eyebrow>In the photo</Eyebrow><img src={card.crop} style={{ width: '100%', borderRadius: 10, marginTop: 6 }} alt="" /></div>}
         {card.backCrop && <div><Eyebrow>Back</Eyebrow><img src={card.backCrop} style={{ width: '100%', borderRadius: 10, marginTop: 6 }} alt="" /></div>}
+        {!card.photoPaths[0] && !card.matching && <div className="small down">This card’s photo isn’t saved. <button className="btn small no-drag" onClick={() => scans.savePhotosAgain(card.photoID)}>Save it now</button></div>}
         {card.photoPaths[0] && <button className="btn small no-drag" onClick={() => bridge.showInFolder(card.photoPaths[0])}>Show scan in folder</button>}
-        {chosen && <div><Eyebrow>TCGplayer</Eyebrow><div style={{ marginTop: 6, borderRadius: 10, overflow: 'hidden', aspectRatio: '0.716' }}><RemoteImage src={chosen.images?.large} /></div></div>}
+        {chosen && <div><Eyebrow>TCGplayer</Eyebrow><div style={{ marginTop: 6, borderRadius: 10, overflow: 'hidden' }}><RemoteImage key={chosen.id} src={chosen.images?.large} className="whole" /></div></div>}
       </div>
       <div className="col grow" style={{ gap: 14 }}>
         <div>
@@ -238,11 +239,11 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
         </div>
         {chosen && (
           <div className="row wrap">
-            <button className="btn gold" onClick={() => { session.beginAdd(chosen, variant, slab === 'Raw' ? condition : 'Near Mint', slab); scans.mark(card.id, 'add') }}><Plus size={14} /> {card.actions.has('add') ? 'Add again' : 'Add to collection'}</button>
-            <button className="btn" onClick={() => { session.addToBundle(chosen, variant, slab !== 'Raw' ? undefined : undefined, { condition: slab === 'Raw' && condition !== 'Near Mint' ? condition : undefined, grade: slab === 'Raw' ? undefined : slab, photoPaths: card.photoPaths }); scans.mark(card.id, 'bundle'); sound.play('coin') }}><Layers size={14} /> {card.actions.has('bundle') ? 'In bundle' : 'Add to bundle'}</button>
+            <button className="btn gold" onClick={() => { session.beginAdd(chosen, variant, slab === 'Raw' ? condition : 'Near Mint', slab, { key: scans.keyOf(card), photoPaths: card.photoPaths }); scans.mark(card.id, 'add') }}><Plus size={14} /> {card.actions.has('add') ? 'Add again' : 'Add to collection'}</button>
+            <button className="btn" onClick={() => { session.addToBundle(chosen, variant, slab !== 'Raw' ? undefined : undefined, { condition: slab === 'Raw' && condition !== 'Near Mint' ? condition : undefined, grade: slab === 'Raw' ? undefined : slab, photoPaths: card.photoPaths, scanKey: scans.keyOf(card) }); scans.mark(card.id, 'bundle'); sound.play('coin') }}><Layers size={14} /> {card.actions.has('bundle') ? 'In bundle' : 'Add to bundle'}</button>
             <button className="btn" onClick={() => { session.addToTrade(chosen); scans.mark(card.id, 'trade') }}><ArrowLeftRight size={14} /> Take in trade</button>
             <button className="btn" onClick={() => setLabel(true)}><Printer size={14} /> Price label</button>
-            <button className="btn" onClick={() => { listings.addCard(chosen, { variant, condition: slab === 'Raw' ? condition : undefined, photoPaths: card.photoPaths }); scans.mark(card.id, 'ebay'); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}><ShoppingBag size={14} /> {card.actions.has('ebay') ? 'On eBay list' : 'List on eBay'}</button>
+            <button className="btn" onClick={() => { listings.addCard(chosen, { variant, condition: slab === 'Raw' ? condition : undefined, photoPaths: card.photoPaths, scanKey: scans.keyOf(card) }); scans.mark(card.id, 'ebay'); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}><ShoppingBag size={14} /> {card.actions.has('ebay') ? 'On eBay list' : 'List on eBay'}</button>
             <button className="btn" onClick={() => { session.search(chosen.name); session.selectCard(chosen); session.go('research') }}><Search size={14} /> Research</button>
             {chosen.tcgplayer?.url && <button className="btn" onClick={() => bridge.openExternal(chosen.tcgplayer!.url!)}><ExternalLink size={14} /></button>}
           </div>
@@ -290,8 +291,8 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
 }
 
 /** A page of card backs that has been matched to its fronts: its pictures live on the front cards. */
-function isPairedBack(p: { pairedWith?: string; cardIDs: string[]; status: { kind: string } }) {
-  return !!p.pairedWith && !p.cardIDs.length && p.status.kind !== 'failed'
+function isPairedBack(p: { pairedWith?: string; scan?: { side: string }; status: { kind: string } }) {
+  return p.scan?.side === 'back' && !!p.pairedWith && p.status.kind !== 'failed'
 }
 
 /** Adds recognised cards to the bundle with their printing, condition and grade. Cards already added are skipped. */
@@ -301,7 +302,7 @@ function addAllToBundle(cards: ScanCard[]) {
     const chosen = chosenCard(c)
     if (!chosen || c.actions.has('bundle')) continue
     const variant = readVariantKey(c.read)
-    session.addToBundle(chosen, variant && priceMap(chosen)[variant] ? variant : undefined, undefined, { condition: readSlab(c.read) === 'Raw' && readCondition(c.read) !== 'Near Mint' ? readCondition(c.read) : undefined, grade: readSlab(c.read) === 'Raw' ? undefined : readSlab(c.read), photoPaths: c.photoPaths })
+    session.addToBundle(chosen, variant && priceMap(chosen)[variant] ? variant : undefined, undefined, { condition: readSlab(c.read) === 'Raw' && readCondition(c.read) !== 'Near Mint' ? readCondition(c.read) : undefined, grade: readSlab(c.read) === 'Raw' ? undefined : readSlab(c.read), photoPaths: c.photoPaths, scanKey: scans.keyOf(c) })
     scans.mark(c.id, 'bundle')
     added++
   }
@@ -319,7 +320,7 @@ function BulkActions({ cards }: { cards: ScanCard[] }) {
       <button className="btn small" onClick={() => {
         for (const { c, card } of chosen) {
           const variant = readVariantKey(c.read)
-          listings.addCard(card!, { variant, condition: readSlab(c.read) === 'Raw' ? readCondition(c.read) : undefined, photoPaths: c.photoPaths })
+          listings.addCard(card!, { variant, condition: readSlab(c.read) === 'Raw' ? readCondition(c.read) : undefined, photoPaths: c.photoPaths, scanKey: scans.keyOf(c) })
           scans.mark(c.id, 'ebay')
         }
         sound.play('coin')
