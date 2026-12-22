@@ -30,6 +30,13 @@ function BusyText() {
   if ($open.Count) { return 'The scanner is busy. These are open and may be using it: ' + ($open -join ', ') + '. Close them and scan again. If it stays busy, turn the scanner off, wait 10 seconds and turn it on.' }
   return 'The scanner is busy and did not free up. Close any other scanning app (HP Scan, ScanJet Scanner, Card Identifier), then turn the scanner off, wait 10 seconds and turn it on.'
 }
+# Offline, communication error, or the Windows scanning service losing the device.
+function IsDropped([int]$hr) { return @(-2145320955, -2145320950, -2147023174, -2147023170) -contains $hr }
+function DroppedText([int]$pages) {
+  $s = 'The scanner disconnected from Windows. '
+  if ($pages) { $s = 'The scanner disconnected from Windows partway through, so this batch is not complete. Check which card was last, then scan the rest. ' }
+  return $s + 'Turn it off, wait 10 seconds and turn it on. If it keeps happening, try another USB cable and a port directly on the PC (no hub).'
+}
 # A scan helper left behind by this app (closed or updated mid-scan) keeps the scanner locked. Only this copy's own helpers are ended.
 function EndLeftovers() {
   try {
@@ -52,13 +59,21 @@ try {
     exit 0
   }
 
+  # A scanner that just dropped off can take a moment to come back: look for about 15 seconds.
   $info = $null
-  foreach ($d in $dm.DeviceInfos) { if ($d.DeviceID -eq $Device) { $info = $d } }
-  if (-not $info) { throw 'Scanner not found. Is it switched on and plugged in?' }
+  for ($look = 1; -not $info; $look++) {
+    foreach ($d in $dm.DeviceInfos) { if ($d.DeviceID -eq $Device) { $info = $d } }
+    if ($info) { break }
+    if ($StopFile -and (Test-Path -LiteralPath $StopFile)) { Say "DONE`t0"; exit 0 }
+    if ($look -ge 6) { throw 'Windows cannot see the scanner. Turn it off, wait 10 seconds, turn it on, then press the refresh button next to its name. If it keeps vanishing, try another USB cable and a port directly on the PC (no hub).' }
+    Start-Sleep -Seconds 3
+    $dm = New-Object -ComObject WIA.DeviceManager
+  }
   # Busy often clears by itself (the scanner waking up, or the last scan finishing): keep trying for about 15 seconds.
   $dev = $null
   for ($try = 1; -not $dev; $try++) {
     try { $dev = $info.Connect() } catch {
+      if (IsDropped (HR $_)) { throw (DroppedText 0) }
       if ((HR $_) -ne -2145320954) { throw }
       if ($StopFile -and (Test-Path -LiteralPath $StopFile)) { Say "DONE`t0"; exit 0 }
       if ($try -ge 6) { throw (BusyText) }
@@ -116,11 +131,11 @@ try {
         if ($n -eq 0) { throw 'No paper in the feeder. Load your pages face down, top edge first, and try again.' }
         break
       }
+      if (IsDropped $hr) { throw (DroppedText $n) }
       if ($n -gt 0 -and $hr -ne -2145320958) { break }
       if ($hr -eq -2145320958) { throw 'Paper jam. Clear it and scan the remaining pages.' }
       if ($hr -eq -2145320938) { throw 'The scanner cover is open.' }
       if ($hr -eq -2145320954) { throw (BusyText) }
-      if ($hr -eq -2145320955) { throw "The scanner isn't responding. Check the USB cable and that it's switched on." }
       throw ('Scan failed: ' + $_.Exception.Message + ' (code 0x' + ('{0:X8}' -f $hr) + ')')
     }
     if ($null -eq $img) { break }
