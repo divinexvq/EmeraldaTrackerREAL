@@ -7,3 +7,7 @@ workers_dev = true
 binding = "DB"
 database_name = "emeralda-sync"
 database_id = "REPLACE_WITH_D1_ID"
+
+[[kv_namespaces]]
+binding = "PHOTOS"
+id = "REPLACE_WITH_KV_ID"

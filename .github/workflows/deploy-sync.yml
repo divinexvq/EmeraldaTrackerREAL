@@ -53,6 +53,28 @@ jobs:
           sed -i "s/REPLACE_WITH_D1_ID/$ID/" wrangler.toml
           npx --yes wrangler@4 d1 execute emeralda-sync --remote --file schema.sql
 
+      - name: Create the photo storage if needed
+        if: env.SKIP != '1'
+        run: |
+          set -uo pipefail
+          find_kv() {
+            npx --yes wrangler@4 kv namespace list 2>/dev/null \
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let l=[];try{l=JSON.parse(s.slice(s.indexOf("[")))}catch(e){};const d=l.find(x=>x.title==="emeralda-photos");process.stdout.write(d?d.id:"")})'
+          }
+          ID=$(find_kv || true)
+          if [ -z "$ID" ]; then
+            npx --yes wrangler@4 kv namespace create emeralda-photos || true
+            ID=$(find_kv || true)
+          fi
+          if [ -n "$ID" ]; then
+            sed -i "s/REPLACE_WITH_KV_ID/$ID/" wrangler.toml
+            echo "::notice title=Photo storage::ready"
+          else
+            # Sync must keep working even if this key can't make photo storage.
+            sed -i '/^\[\[kv_namespaces\]\]/,$d' wrangler.toml
+            echo "::warning title=Photo storage::Not created. The Cloudflare API token needs the permission Account > Workers KV Storage > Edit."
+          fi
+
       - name: Deploy
         if: env.SKIP != '1'
         run: |
