@@ -205,43 +205,50 @@ async function scan(send: (channel: string, payload: unknown) => void, options: 
   })
 }
 
-// MARK: eBay photos on catbox.moe (as the Card Identifier does)
+// MARK: eBay photos, hosted by the user's own Cloudflare server (sync-server/worker.js)
 
-const uploadedFile = () => path.join(dataDir(), 'uploaded_photos.json')
+const hostedFile = () => path.join(dataDir(), 'hosted_photos.json')
+/** The server deletes photos after 90 days, so a link is only reused while it has plenty of time left. */
+const REUSE_FOR = 60 * 86400_000
 
-async function uploadPhoto(file: string, userhash: string): Promise<string> {
+export interface PhotoHost { address: string; key: string }
+
+/** Errors starting "stop:" won't be fixed by trying again shortly. */
+async function uploadPhoto(file: string, host: PhotoHost): Promise<string> {
   const stat = await fs.stat(file)
-  const key = `${path.resolve(file)}|${stat.size}|${Math.floor(stat.mtimeMs / 1000)}`
-  const done = JSON.parse(await fs.readFile(uploadedFile(), 'utf8').catch(() => '{}'))
-  if (done[key]) return done[key]
+  const key = `${host.address}|${path.resolve(file)}|${stat.size}|${Math.floor(stat.mtimeMs / 1000)}`
+  const done: Record<string, { url: string; at: number }> = JSON.parse(await fs.readFile(hostedFile(), 'utf8').catch(() => '{}'))
+  if (done[key] && Date.now() - done[key].at < REUSE_FOR) return done[key].url
   let image = nativeImage.createFromPath(file)
   if (image.isEmpty()) throw new Error(`Couldn't open ${path.basename(file)}`)
   const size = image.getSize()
   if (Math.max(size.width, size.height) > 1600) {
     image = size.width >= size.height ? image.resize({ width: 1600, quality: 'best' }) : image.resize({ height: 1600, quality: 'best' })
   }
-  const jpeg = image.toJPEG(90)
-  const name = path.basename(file, path.extname(file)).replace(/[^\w.-]+/g, '_').slice(0, 60) + '.jpg'
+  const jpeg = image.toJPEG(88)
   let last = ''
   for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 2000 * attempt))
+    let status = 0
+    let answer: { url?: string; error?: string } = {}
     try {
-      const form = new FormData()
-      form.append('reqtype', 'fileupload')
-      if (userhash.trim()) form.append('userhash', userhash.trim())
-      form.append('fileToUpload', new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), name)
-      const response = await fetch('https://catbox.moe/user/api.php', { method: 'POST', body: form, headers: { 'User-Agent': 'EmeraldaTracker/1.0' }, signal: AbortSignal.timeout(120000) })
-      const url = (await response.text()).trim()
-      if (response.ok && url.startsWith('https://')) {
-        const fresh = JSON.parse(await fs.readFile(uploadedFile(), 'utf8').catch(() => '{}'))
-        fresh[key] = url
-        await fs.writeFile(uploadedFile(), JSON.stringify(fresh))
-        return url
-      }
-      last = `catbox said: ${url.slice(0, 120) || response.status}`
+      const response = await fetch(`${host.address}/v1/photos`, { method: 'POST', body: new Uint8Array(jpeg), headers: { Authorization: `Bearer ${host.key}`, 'Content-Type': 'image/jpeg' }, signal: AbortSignal.timeout(60000) })
+      status = response.status
+      answer = await response.json().catch(() => ({}))
     } catch (error: any) {
       last = error?.message ?? String(error)
+      continue
     }
-    await new Promise((r) => setTimeout(r, 2000 + 3000 * attempt))
+    if (status === 200 && answer.url?.startsWith('https://')) {
+      for (const k of Object.keys(done)) if (Date.now() - done[k].at > REUSE_FOR) delete done[k]
+      done[key] = { url: answer.url, at: Date.now() }
+      await fs.writeFile(hostedFile(), JSON.stringify(done))
+      return answer.url
+    }
+    last = answer.error ?? `HTTP ${status}`
+    if (status === 507) throw new Error(`stop: ${last}. The daily allowance resets at 00:00 UTC (11 am Sydney time in summer, 10 am in winter)`)
+    if (status === 401) throw new Error('stop: the sync key doesn’t match the server')
+    if ([400, 404, 413, 501].includes(status)) throw new Error(`stop: ${last}`)
   }
   throw new Error(last || 'upload failed')
 }
@@ -369,7 +376,7 @@ export function registerExtras(getWindow: () => BrowserWindow | null) {
   ipcMain.handle('listScanners', () => listScanners())
   ipcMain.handle('scan', (_e, options) => scan(send, options))
   ipcMain.handle('stopScan', () => stopScan())
-  ipcMain.handle('uploadPhoto', (_e, file: string, userhash: string) => uploadPhoto(file, userhash))
+  ipcMain.handle('uploadPhoto', (_e, file: string, host: PhotoHost) => uploadPhoto(file, host))
   // Only card scans this app saved are passed here (when a page is cropped or read again).
   ipcMain.handle('deleteOwnFiles', async (_e, paths: string[]) => {
     for (const file of paths) if (/\.(jpe?g|png)$/i.test(file)) await fs.unlink(file).catch(() => undefined)

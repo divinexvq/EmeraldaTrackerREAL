@@ -58,6 +58,11 @@ export class SyncEngine extends Observable {
     return !!this.address && this.hasKey
   }
 
+  /** The same Cloudflare server hosts eBay listing photos. */
+  get photoHost(): { address: string; key: string } | undefined {
+    return this.address && this.token ? { address: this.address, key: this.token } : undefined
+  }
+
   async attach(library: Library) {
     this.library = library
     try {

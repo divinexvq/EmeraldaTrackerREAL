@@ -6,10 +6,11 @@ import { PortfolioMath } from './math'
 import { bestPrice, CardCondition, isJapanese, Lot, priceMap, RemoteCard, resolveCondition, resolveGrade, TCGPrice, VariantName } from './models'
 import { cardIndex } from './recognizer'
 import { session } from './session'
+import { sync } from './sync'
 import { newID, Observable, sleep } from './util'
 
 // The eBay list: cards waiting to be listed, with their price, condition and photos.
-// Export uploads the photos (catbox.moe, like the Card Identifier) and writes the File Exchange CSV.
+// Export uploads the photos (to the user's own Cloudflare server, see sync-server/) and writes the File Exchange CSV.
 
 export interface ListingDraft {
   id: string
@@ -35,7 +36,6 @@ export interface ListingDraft {
 
 const KEY = 'Emeralda.ebayDrafts'
 const PHOTO_KEY = 'Emeralda.lotPhotos'
-const USERHASH = 'catbox-userhash'
 const HOSTED_KEY = 'Emeralda.hostedPhotos'
 
 /** Photo files already uploaded, and their links, so a photo is only uploaded once. */
@@ -99,6 +99,12 @@ export function sharePhotos(scanKey: string, paths: string[]) {
   for (const d of listings.drafts) if (d.scanKey === scanKey || (d.lotID && lots.has(d.lotID))) listings.update(d.id, { photoPaths: paths })
 }
 
+/** Photos are deleted from the server after 90 days; their links carry the day they were uploaded. */
+export function stillHosted(url: string, today = Math.floor(Date.now() / 86400_000)): boolean {
+  const day = /\/p\/(\d+)-[0-9a-f]{32}\.jpg$/.exec(url)?.[1]
+  return day === undefined || today - parseInt(day, 10) < 85
+}
+
 /** Seconds to wait before each retry when the photo host refuses. */
 export const UPLOAD_WAITS = [30, 90]
 
@@ -123,8 +129,6 @@ class ListingStore extends Observable {
     this.changed()
   }
 
-  async userhash() { return (await bridge.getSecret(USERHASH)) ?? '' }
-  async setUserhash(value: string) { await bridge.setSecret(USERHASH, value.trim() || null) }
 
   addLot(lot: Lot, quote?: TCGPrice) {
     const existing = this.drafts.find((d) => d.lotID === lot.id)
@@ -308,7 +312,6 @@ class ListingStore extends Observable {
         return false
       })
       const included: ListingDraft[] = []
-      const hash = await this.userhash()
       const items: ListingItem[] = []
       const known = hosted.all()
       const urls = new Map<string, string>()
@@ -317,12 +320,14 @@ class ListingStore extends Observable {
       const paths: string[] = []
       for (const p of wanted) {
         if (await bridge.fileExists(p)) paths.push(p)
-        else if (known[p]) urls.set(p, known[p])
+        else if (known[p] && stillHosted(known[p])) urls.set(p, known[p])
         else problems.push(`${p.split(/[\\/]/).pop()}: the photo file is gone`)
       }
       if (paths.length && !this.options.uploadPhotos) problems.push(`${paths.length} ${paths.length === 1 ? 'photo wasn’t' : 'photos weren’t'} uploaded (photo upload is off), so eBay can’t use them`)
       const queue = this.options.uploadPhotos ? [...paths] : []
       const count = queue.length
+      const host = sync.photoHost
+      if (count && !host) return 'Photos are hosted on your Cloudflare server. Turn on sync in Settings (server address and sync key), then export again.'
       // One at a time, and no hammering: when the photo host stops accepting, wait, try twice more, then stop.
       let uploaded = 0
       let stopped = ''
@@ -332,7 +337,7 @@ class ListingStore extends Observable {
           this.progress = `Uploading photo ${count - queue.length + 1} of ${count}…`
           this.changed()
           try {
-            const url = await bridge.uploadPhoto(path, hash)
+            const url = await bridge.uploadPhoto(path, host!)
             if (!/^https:\/\//.test(url)) throw new Error('the upload didn’t return a link')
             urls.set(path, url)
             hosted.set(path, url)
@@ -341,9 +346,9 @@ class ListingStore extends Observable {
           } catch (error: any) {
             const why = String(error?.message ?? error).replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '')
             if (/couldn['’]t open/i.test(why)) { problems.push(`${path.split(/[\\/]/).pop()}: ${why}`); break } // this picture, not the host
-            if (attempt >= UPLOAD_WAITS.length) { stopped = why; break }
+            if (attempt >= UPLOAD_WAITS.length || why.startsWith('stop: ')) { stopped = why.replace(/^stop: /, ''); break }
             for (let left = UPLOAD_WAITS[attempt]; left > 0; left--) {
-              this.progress = `Photo host is refusing, trying again in ${left}s…`
+              this.progress = `The photo server isn’t answering, trying again in ${left}s…`
               this.changed()
               await sleep(1000)
             }
@@ -355,7 +360,7 @@ class ListingStore extends Observable {
       let held = 0
       const replaced = new Set(hosted.old())
       for (const d of drafts) {
-        const photos = [...new Set([...d.photoPaths.map((p) => urls.get(p)).filter((u): u is string => !!u), ...d.photoURLs.filter((u) => !replaced.has(u))])].slice(0, 24)
+        const photos = [...new Set([...d.photoPaths.map((p) => urls.get(p)).filter((u): u is string => !!u), ...d.photoURLs.filter((u) => !replaced.has(u) && stillHosted(u))])].slice(0, 24)
         // Never send a card without its photos: it waits here for the next export.
         if (d.photoPaths.some((p) => unsent.has(p))) { held++; continue }
         if (!photos.length && this.options.uploadPhotos) { problems.push(`${d.name}: no photos, left out (eBay needs at least one)`); continue }
@@ -368,7 +373,7 @@ class ListingStore extends Observable {
         }
       }
       this.progress = ''
-      if (held) problems.unshift(`${held} ${held === 1 ? 'card is' : 'cards are'} still waiting because their photos aren’t uploaded.${stopped ? ` The photo host stopped accepting them after ${uploaded} (${stopped}).` : ''} Export again later: it carries on from there.`)
+      if (held) problems.unshift(`${held} ${held === 1 ? 'card is' : 'cards are'} still waiting because their photos aren’t uploaded.${stopped ? ` Uploading stopped after ${uploaded}: ${stopped}.` : ''} Export again later: it carries on from there.`)
       if (!items.length) return problems.join('\n') || 'Nothing to export.'
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
       const saved = await bridge.saveText(`eBay listings ${stamp}.csv`, buildCSV(items, this.options))

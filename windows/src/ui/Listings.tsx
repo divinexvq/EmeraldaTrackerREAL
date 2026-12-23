@@ -4,6 +4,7 @@ import { bridge } from '../engine/bridge'
 import { EBAY_CONDITIONS, listingTitle } from '../engine/ebaycsv'
 import { ListingDraft, listings } from '../engine/listings'
 import { session } from '../engine/session'
+import { sync } from '../engine/sync'
 import { sound } from '../engine/sound'
 import { CardThumb, EmptyState, Eyebrow, Select, Spinner, Toggle, useStores } from './common'
 import { Counter } from './Labels'
@@ -119,10 +120,8 @@ export function Listings() {
 }
 
 function OptionsSheet({ onClose }: { onClose: () => void }) {
-  useStores(listings)
+  useStores(listings, sync)
   const o = listings.options
-  const [hash, setHash] = useState('')
-  useEffect(() => { listings.userhash().then(setHash) }, [])
   const text = (label: string, key: keyof typeof o, width = 200, hint?: string) => (
     <div className="form-row" title={hint}><span>{label}</span><div className="field" style={{ width }}><input value={String(o[key])} onChange={(e) => listings.setOptions({ [key]: key === 'skuStart' ? Math.max(1, parseInt(e.target.value, 10) || 1) : e.target.value } as any)} /></div></div>
   )
@@ -148,10 +147,11 @@ function OptionsSheet({ onClose }: { onClose: () => void }) {
         <textarea className="field" rows={4} style={{ padding: 8, resize: 'vertical' }} value={o.intro} onChange={(e) => listings.setOptions({ intro: e.target.value })} />
         <div className="tiny faint">The condition line is added after this. &lt;br&gt; starts a new line.</div>
         <Eyebrow>Photos</Eyebrow>
-        <div className="form-row"><span>Upload photos to catbox.moe</span><Toggle on={o.uploadPhotos} onChange={(v) => listings.setOptions({ uploadPhotos: v })} /></div>
-        <div className="form-row" title="Optional. With your catbox userhash the photos are kept in your catbox account."><span>catbox userhash</span><div className="field" style={{ width: 220 }}><input type="password" value={hash} placeholder="optional" onChange={(e) => setHash(e.target.value)} onBlur={() => listings.setUserhash(hash)} /></div></div>
-        <div className="tiny faint">eBay copies each photo from its link when it creates the listing. Each photo is uploaded once; the link is remembered.</div>
-        <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn gold" onClick={async () => { await listings.setUserhash(hash); onClose() }}>Done</button></div>
+        <div className="form-row"><span>Upload photos for the listings</span><Toggle on={o.uploadPhotos} onChange={(v) => listings.setOptions({ uploadPhotos: v })} /></div>
+        {sync.photoHost
+          ? <div className="tiny faint">Hosted on your Cloudflare server ({sync.address.replace(/^https?:\/\//, '')}). eBay makes its own copy when it creates the listing, so photos are deleted from the server after 90 days. Cloudflare’s free plan takes 1,000 photos a day.</div>
+          : <div className="small down">Photos go on your Cloudflare server. Turn on sync in Settings to connect it.</div>}
+        <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn gold" onClick={onClose}>Done</button></div>
       </div>
     </div>
   )

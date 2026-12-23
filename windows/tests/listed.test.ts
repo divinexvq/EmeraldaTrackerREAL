@@ -3,8 +3,9 @@ const store = new Map<string, string>()
 ;(globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
 const { bridge } = await import('../src/engine/bridge')
 const { library } = await import('../src/engine/library')
-const { listings, linkScan, UPLOAD_WAITS } = await import('../src/engine/listings')
+const { listings, linkScan, stillHosted, UPLOAD_WAITS } = await import('../src/engine/listings')
 const sessionModule = await import('../src/engine/session')
+const { sync } = await import('../src/engine/sync')
 const b = bridge as any
 const lot = (id: string, more = {}) => ({ id, collectionID: 'm', cardID: id, name: id, setName: 'Set', setID: 's', number: '1', rarity: '', imageSmall: '', imageLarge: '', variant: 'normal', quantity: 1, averageCost: 1, acquiredAt: '', notes: '', marketPrice: 5, ...more }) as any
 const price = (l: any) => ({ market: l.marketPrice })
@@ -65,15 +66,21 @@ test('the photo host gives out partway: only cards with all their photos go, the
   UPLOAD_WAITS.splice(0, 2, 0, 0)
   listings.options = { ...listings.options, uploadPhotos: true }
   b.fileExists = async () => true
+  listings.listLots([library.lots[0]], price)
+  listings.update(listings.drafts[0].id, { photoPaths: ['a1'] })
+  expect(await listings.export()).toContain('Turn on sync')
+  expect(status().a).toBe(false)
+  await sync.configure('https://me.workers.dev', 'k')
+  listings.drafts = []
   let accepts = 3
   const sent: string[] = []
-  b.uploadPhoto = async (p: string) => { if (accepts-- <= 0) throw new Error("Error invoking remote method 'uploadPhoto': Error: catbox said: 429"); sent.push(p); return `https://x/${p}` }
+  b.uploadPhoto = async (p: string) => { if (accepts-- <= 0) throw new Error("Error invoking remote method 'uploadPhoto': Error: server said: 429"); sent.push(p); return `https://x/${p}` }
   listings.listLots(library.lots.slice(0, 3), price)
   for (const d of listings.drafts) listings.update(d.id, { photoPaths: [d.name[0] + '1', d.name[0] + '2'] })
   const message = await listings.export()
   expect(message).toContain('Saved 1 listing.')
   expect(message).toContain('2 cards are still waiting')
-  expect(message).toContain('after 3 (catbox said: 429)')
+  expect(message).toContain('after 3: server said: 429')
   expect(status()).toEqual({ a: true, b: false, c: false, s: false })
   accepts = 99
   await listings.export()
@@ -106,4 +113,9 @@ test('one condition for several cards: slabs keep their grade, waiting listings 
   expect(listings.changeCondition([A], 'Lightly Played')).toBe(0)
   expect(listings.changeCondition([A, B], 'Near Mint')).toBe(2)
   expect(library.lots[0].condition).toBeUndefined()
+})
+
+test('links to photos the server has deleted are not reused', () => {
+  const url = (day: number) => `https://me.workers.dev/p/${day}-${'a'.repeat(32)}.jpg`
+  expect([stillHosted(url(100), 150), stillHosted(url(100), 190), stillHosted('https://files.catbox.moe/a.jpg')]).toEqual([true, false, true])
 })

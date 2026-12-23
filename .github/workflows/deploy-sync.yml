@@ -85,3 +85,21 @@ jobs:
           echo "::notice title=Sync server address::${url:-see the deploy log above}"
           echo "### Sync server is live" >> "$GITHUB_STEP_SUMMARY"
           echo "Address: ${url}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check a photo can be uploaded and opened
+        if: env.SKIP != '1'
+        run: |
+          set -uo pipefail
+          url=$(grep -Eo 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          printf '\xff\xd8\xff\xe0emeralda-check\xff\xd9' > check.jpg
+          for i in 1 2 3 4 5 6; do
+            link=$(curl -s -X POST "$url/v1/photos" -H "Authorization: Bearer $SYNC_TOKEN" -H "Content-Type: image/jpeg" --data-binary @check.jpg | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=JSON.parse(s);console.error(a.error||"uploaded");process.stdout.write(a.url||"")}catch{}})')
+            if [ -n "$link" ] && curl -sf "$link" | cmp -s - check.jpg; then
+              code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/v1/photos" --data-binary @check.jpg)
+              echo "::notice title=Photo check::uploaded and opened; upload without the key gives $code"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error title=Photo check::the photo could not be uploaded or opened"
+          exit 1

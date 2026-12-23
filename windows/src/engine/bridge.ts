@@ -78,7 +78,7 @@ export interface Bridge {
   scan(options: { device: string; dpi: number; duplex: boolean }): Promise<{ pages: number; error?: string }>
   stopScan(): Promise<void>
   onScanPage(callback: (page: { path: string; dataURL: string }) => void): void
-  uploadPhoto(path: string, userhash: string): Promise<string>
+  uploadPhoto(path: string, host: { address: string; key: string }): Promise<string>
   fileExists(path: string): Promise<boolean>
   cropImages(paths: string[], crop: { left: number; top: number; right: number; bottom: number }): Promise<{ done: number; failed: string[] }>
   restoreOriginals(paths: string[]): Promise<number>
