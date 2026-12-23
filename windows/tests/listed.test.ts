@@ -4,6 +4,7 @@ const store = new Map<string, string>()
 const { bridge } = await import('../src/engine/bridge')
 const { library } = await import('../src/engine/library')
 const { listings, linkScan, UPLOAD_WAITS } = await import('../src/engine/listings')
+const sessionModule = await import('../src/engine/session')
 const b = bridge as any
 const lot = (id: string, more = {}) => ({ id, collectionID: 'm', cardID: id, name: id, setName: 'Set', setID: 's', number: '1', rarity: '', imageSmall: '', imageLarge: '', variant: 'normal', quantity: 1, averageCost: 1, acquiredAt: '', notes: '', marketPrice: 5, ...more }) as any
 const price = (l: any) => ({ market: l.marketPrice })
@@ -90,4 +91,19 @@ test('cards that already went out without photos can be put back', () => {
   listings.putBack(listings.withoutPhotos.map((d) => d.id))
   expect(status()).toEqual({ a: false, b: true, c: false, s: false })
   expect(listings.waiting).toHaveLength(1)
+})
+
+test('one condition for several cards: slabs keep their grade, waiting listings follow, typed prices stay', () => {
+  const { session } = sessionModule
+  session.ensureCard = async () => { library.lots = library.lots.map((l) => (l.marketPrice === undefined ? { ...l, marketPrice: 2 } : l)) }
+  listings.listLots([library.lots[0], library.lots[1]], price)
+  listings.update(listings.drafts[1].id, { price: 99 })
+  expect(listings.changeCondition([A, B, S], 'Lightly Played')).toBe(2)
+  expect(library.lots.map((l) => l.condition)).toEqual(['Lightly Played', 'Lightly Played', undefined, undefined])
+  expect(library.lots.find((l) => l.id === S)!.priceOverride).toBe(9)
+  expect(listings.drafts.map((d) => d.condition)).toEqual(['Lightly Played', 'Lightly Played'])
+  expect(listings.drafts[1].price).toBe(99)
+  expect(listings.changeCondition([A], 'Lightly Played')).toBe(0)
+  expect(listings.changeCondition([A, B], 'Near Mint')).toBe(2)
+  expect(library.lots[0].condition).toBeUndefined()
 })

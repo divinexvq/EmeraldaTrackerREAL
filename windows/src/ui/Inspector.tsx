@@ -99,7 +99,7 @@ function LotInspector({ lotID }: { lotID: string }) {
         <div className="form-row"><label>Grade</label>
           <Select value={resolveGrade(lot.grade)} onChange={(g) => library.setGrade(lot.id, g as SlabGrade)} options={SLAB_GRADES.map((g) => ({ id: g, title: g }))} />
         </div>
-        {!graded && <ConditionChooser value={condition} onChange={(c) => { library.setCondition(lot.id, c); session.ensureConditions(lot.cardID, session.listingLanguage(lot.cardID), lot.variant) }} />}
+        {!graded && <ConditionChooser value={condition} onChange={(c) => { listings.changeCondition([lot.id], c); session.ensureConditions(lot.cardID, session.listingLanguage(lot.cardID), lot.variant) }} />}
         <div className="stat"><span>On hand</span><span className="num">{lot.quantity}</span></div>
         <div className="stat"><span>Paid each</span><MoneyField usd={lot.averageCost} onChange={(v) => library.setCost(lot.id, v)} /></div>
         {!graded ? (

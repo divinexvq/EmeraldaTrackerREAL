@@ -3,12 +3,12 @@ import { ArrowLeftRight, CheckCircle2, Circle, FolderPlus, MoreHorizontal, Penci
 import { priceHistory, sparkline, traceable } from '../engine/history'
 import { conditionLabel, library } from '../engine/library'
 import { allocate, ListPrice, percentOf, PortfolioMath } from '../engine/math'
-import { INVENTORY_SORTS, InventorySort, Lot, lotNumberLabel, VariantName } from '../engine/models'
+import { CardCondition, INVENTORY_SORTS, resolveCondition, resolveGrade, InventorySort, Lot, lotNumberLabel, VariantName } from '../engine/models'
 import { session } from '../engine/session'
 import { Money, settings } from '../engine/settings'
 import { sound } from '../engine/sound'
 import { plural } from '../engine/util'
-import { CardThumb, EmptyState, GainText, Menu, Modal, Select, SlidingPills, Sparkline, Stepper, useStores } from './common'
+import { CardThumb, ConditionChooser, EmptyState, GainText, Menu, Modal, Select, SlidingPills, Sparkline, Stepper, useStores } from './common'
 import { ChangeLotCard } from './ChangeCard'
 import { SellBundleSheet } from './Sheets'
 import { PriceLabelSheet } from './Labels'
@@ -27,6 +27,7 @@ export function Inventory() {
   const [managing, setManaging] = useState(false)
   const [moving, setMoving] = useState<string[] | null>(null)
   const [changing, setChanging] = useState<Lot | null>(null)
+  const [conditioning, setConditioning] = useState(false)
   const [paying, setPaying] = useState<string[] | null>(null)
   const [width, setWidth] = useState(1200)
   const ref = useRef<HTMLDivElement>(null)
@@ -111,6 +112,7 @@ export function Inventory() {
                 }}>List on eBay</button>
                 <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setMoving([...chosen])}>Move to…</button>
                 <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setPaying([...chosen])}>Price paid…</button>
+                <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setConditioning(true)}>Condition…</button>
                 <button className="btn small no-drag" disabled={!chosen.size} title="Only changes the status here, not eBay itself" onClick={() => {
                   const changed = listings.markListed([...chosen], !chosenListed)
                   session.showBanner(`${changed} marked ${chosenListed ? 'unlisted' : 'listed'}.`, false, 'success')
@@ -246,6 +248,7 @@ export function Inventory() {
         setChosen(new Set([...chosen].filter((id) => left.has(id))))
       }} />}
       {moving && <MoveSheet lotIDs={moving} onClose={() => setMoving(null)} onDone={() => { setMoving(null); setChosen(new Set()); setSelecting(false) }} />}
+      {conditioning && <ConditionSheet lotIDs={[...chosen]} onClose={() => setConditioning(false)} onDone={() => { setConditioning(false); setChosen(new Set()); setSelecting(false) }} />}
       {paying && <PaidSheet lotIDs={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); setChosen(new Set()); setSelecting(false) }} />}
       {changing && <ChangeLotCard lot={changing} onClose={() => setChanging(null)} />}
       {removingChosen && (() => {
@@ -420,6 +423,36 @@ function PaidSheet({ lotIDs, onClose, onDone }: { lotIDs: string[]; onClose: () 
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn gold" disabled={!costs} onClick={save}>Save</button>
+      </div>
+    </Modal>
+  )
+}
+
+/** One condition for several cards. Slabs are graded, so they're left alone. */
+function ConditionSheet({ lotIDs, onClose, onDone }: { lotIDs: string[]; onClose: () => void; onDone: () => void }) {
+  useStores(library)
+  const lots = library.lots.filter((l) => lotIDs.includes(l.id))
+  const raw = lots.filter((l) => resolveGrade(l.grade) === 'Raw')
+  const slabs = lots.length - raw.length
+  const now = [...new Set(raw.map((l) => resolveCondition(l.condition)))]
+  const [condition, setCondition] = useState<CardCondition | undefined>(now.length === 1 ? now[0] : undefined)
+  const units = raw.reduce((n, l) => n + l.quantity, 0)
+  const changes = raw.some((l) => resolveCondition(l.condition) !== condition)
+  return (
+    <Modal onClose={onClose}>
+      <h2>Condition of {units} {plural(units, 'card', 'cards')}</h2>
+      {now.length > 0 && <div className="caption">Now {now.join(', ')}. The market price is looked up again for the new condition. Listings waiting to be exported change too, but not ones already on eBay.</div>}
+      {slabs > 0 && <div className="small faint">{slabs} graded {plural(slabs, 'slab', 'slabs')} left alone.</div>}
+      {raw.length > 0 && <ConditionChooser value={condition as CardCondition} onChange={setCondition} />}
+      {condition && <div className="small">{condition}</div>}
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn gold" disabled={!condition || !changes} onClick={() => {
+          const changed = listings.changeCondition(lotIDs, condition!)
+          sound.play('success')
+          session.showBanner(`${changed} ${plural(changed, 'lot', 'lots')} changed to ${condition}.`, false, 'success')
+          onDone()
+        }}>Change</button>
       </div>
     </Modal>
   )

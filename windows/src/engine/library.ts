@@ -619,23 +619,27 @@ export class Library extends Observable {
     this.scheduleSnapshot()
   }
 
-  setCondition(id: string, condition: CardCondition) {
-    const index = this.lots.findIndex((l) => l.id === id)
-    if (index < 0) return
-    const lot = this.lots[index]
-    if (resolveGrade(lot.grade) !== 'Raw') return
+  setCondition(id: string, condition: CardCondition) { this.setConditions([id], condition) }
+
+  /** Changes the condition of raw cards (slabs keep their grade) and returns the lots that changed. Their market price is looked up again. */
+  setConditions(ids: string[], condition: CardCondition): string[] {
+    const wanted = new Set(ids)
     const stored = storedCondition(condition)
-    if (lot.condition === stored) return
-    if (stored === undefined) {
-      this.clearedConditions.add(id)
-      this.lastPlayedConditions.delete(id)
-    } else {
-      this.clearedConditions.delete(id)
-      this.lastPlayedConditions.set(id, stored)
-    }
-    this.replaceLot(index, clean({ ...lot, condition: stored, marketPrice: undefined, lowPrice: undefined, midPrice: undefined, highPrice: undefined, priceUpdatedAt: undefined }))
-    this.save()
-    this.scheduleSnapshot()
+    const changed: string[] = []
+    this.lots = this.lots.map((lot) => {
+      if (!wanted.has(lot.id) || resolveGrade(lot.grade) !== 'Raw' || lot.condition === stored) return lot
+      changed.push(lot.id)
+      if (stored === undefined) {
+        this.clearedConditions.add(lot.id)
+        this.lastPlayedConditions.delete(lot.id)
+      } else {
+        this.clearedConditions.delete(lot.id)
+        this.lastPlayedConditions.set(lot.id, stored)
+      }
+      return clean({ ...lot, condition: stored, marketPrice: undefined, lowPrice: undefined, midPrice: undefined, highPrice: undefined, priceUpdatedAt: undefined })
+    })
+    if (changed.length) { this.save(); this.scheduleSnapshot() }
+    return changed
   }
 
   storeMarkets(updates: { id: string; market: number; low?: number; mid?: number; high?: number; url?: string }[]) {

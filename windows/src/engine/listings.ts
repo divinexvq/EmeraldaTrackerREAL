@@ -3,7 +3,7 @@ import { buildCSV, EbayOptions, ListingItem, loadEbayOptions, saveEbayOptions } 
 import { audListPrice, lotSKU } from './labelstore'
 import { library } from './library'
 import { PortfolioMath } from './math'
-import { bestPrice, isJapanese, Lot, priceMap, RemoteCard, resolveCondition, resolveGrade, TCGPrice, VariantName } from './models'
+import { bestPrice, CardCondition, isJapanese, Lot, priceMap, RemoteCard, resolveCondition, resolveGrade, TCGPrice, VariantName } from './models'
 import { cardIndex } from './recognizer'
 import { session } from './session'
 import { newID, Observable, sleep } from './util'
@@ -182,6 +182,27 @@ class ListingStore extends Observable {
     if (relisted) parts.push(`${relisted} already marked listed, so check for double listings.`)
     if (slabs.length) parts.push(`${count(slabs.length)} left out: graded slabs need listing on eBay by hand.`)
     return parts.filter(Boolean).join(' ')
+  }
+
+  /** Changes the condition of inventory cards, and of their listings still waiting to be exported. Returns how many changed. */
+  changeCondition(ids: string[], condition: CardCondition): number {
+    const before = new Map(library.lots.map((l) => [l.id, audListPrice(l.listPrice, PortfolioMath.unitMarket(l, session.price(l)))]))
+    const changed = library.setConditions(ids, condition)
+    for (const d of this.waiting) if (d.lotID && changed.includes(d.lotID)) {
+      this.update(d.id, { condition })
+      const automatic = d.price === before.get(d.lotID) // a price typed for the listing stays
+      if (automatic) this.repriceDraft(d.id, d.lotID)
+    }
+    return changed.length
+  }
+
+  private async repriceDraft(id: string, lotID: string) {
+    const cardID = library.lots.find((l) => l.id === lotID)?.cardID
+    if (!cardID) return
+    await session.ensureCard(cardID)
+    const lot = library.lots.find((l) => l.id === lotID)
+    const price = lot && audListPrice(lot.listPrice, PortfolioMath.unitMarket(lot, session.price(lot)))
+    if (price !== undefined) this.update(id, { price })
   }
 
   /** Marks inventory cards listed or not, keeping this list in step. */
