@@ -40,6 +40,8 @@ export interface Lot {
   grade?: string
   /** Hosted photo URLs (eBay listing photos), shared between devices. */
   photos?: string[]
+  /** When it went up on eBay; unlisted without one. */
+  listedAt?: string
 }
 
 export interface SaleRecord {

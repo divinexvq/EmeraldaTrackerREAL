@@ -3,7 +3,7 @@ import { buildCSV, EbayOptions, ListingItem, loadEbayOptions, saveEbayOptions } 
 import { audListPrice, lotSKU } from './labelstore'
 import { library } from './library'
 import { PortfolioMath } from './math'
-import { bestPrice, isJapanese, Lot, priceMap, RemoteCard, resolveCondition, TCGPrice, VariantName } from './models'
+import { bestPrice, isJapanese, Lot, priceMap, RemoteCard, resolveCondition, resolveGrade, TCGPrice, VariantName } from './models'
 import { cardIndex } from './recognizer'
 import { session } from './session'
 import { newID, Observable } from './util'
@@ -30,6 +30,7 @@ export interface ListingDraft {
   image?: string
   sku?: string
   scanKey?: string // the scanned page this card came from
+  exportedAt?: string // already in a saved CSV, so it isn't exported again
 }
 
 const KEY = 'Emeralda.ebayDrafts'
@@ -81,6 +82,12 @@ const lotScans = new Map<string, string>()
 export function linkScan(lotID: string, scanKey: string | undefined, paths: string[] | undefined) {
   if (scanKey) lotScans.set(lotID, scanKey)
   if (paths?.length) lotPhotos.set(lotID, paths)
+  // Put on the eBay list from Photo ID first: that listing is this lot's, not a second one.
+  const draft = scanKey ? listings.drafts.find((d) => d.scanKey === scanKey && !d.lotID) : undefined
+  if (draft) {
+    listings.update(draft.id, { lotID, sku: lotSKU({ id: lotID }) })
+    if (draft.exportedAt) library.setListed([lotID], true)
+  }
 }
 
 /** A scanned card's photos were saved, replaced or joined by its back: pass them on to everywhere that card has gone. */
@@ -118,7 +125,8 @@ class ListingStore extends Observable {
 
   addLot(lot: Lot, quote?: TCGPrice) {
     const existing = this.drafts.find((d) => d.lotID === lot.id)
-    if (existing) {
+    if (existing?.exportedAt) this.drafts = this.drafts.filter((d) => d !== existing) // listing it again
+    else if (existing) {
       const paths = lotPhotos.get(lot.id)
       if (!existing.photoPaths.length && paths.length) this.update(existing.id, { photoPaths: paths })
       return existing
@@ -151,6 +159,50 @@ class ListingStore extends Observable {
     this.drafts = [...this.drafts, draft]
     this.save()
     return draft
+  }
+
+  /** Cards from this list still to be exported. */
+  get waiting() { return this.drafts.filter((d) => !d.exportedAt) }
+  get exported() { return this.drafts.filter((d) => d.exportedAt) }
+
+  /** Puts inventory cards on the list and says what happened. Slabs are left out: the CSV only describes ungraded cards. */
+  listLots(lots: Lot[], price: (lot: Lot) => TCGPrice | undefined): string {
+    const had = new Set(this.waiting.map((d) => d.lotID))
+    const slabs = lots.filter((l) => resolveGrade(l.grade) !== 'Raw')
+    const raw = lots.filter((l) => resolveGrade(l.grade) === 'Raw')
+    const fresh = raw.filter((l) => !had.has(l.id))
+    for (const lot of raw) this.addLot(lot, price(lot))
+    const relisted = fresh.filter((l) => l.listedAt).length
+    const count = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`
+    const parts = [fresh.length ? `Added ${count(fresh.length)} to the eBay list.` : raw.length ? 'Already on the eBay list.' : '']
+    if (fresh.length && raw.length > fresh.length) parts.push(`${raw.length - fresh.length} already on it.`)
+    if (relisted) parts.push(`${relisted} already marked listed, so check for double listings.`)
+    if (slabs.length) parts.push(`${count(slabs.length)} left out: graded slabs need listing on eBay by hand.`)
+    return parts.filter(Boolean).join(' ')
+  }
+
+  /** Marks inventory cards listed or not, keeping this list in step. */
+  markListed(ids: string[], listed: boolean): number {
+    const lots = new Set(ids)
+    const now = new Date().toISOString()
+    this.drafts = listed
+      ? this.drafts.map((d) => (d.lotID && lots.has(d.lotID) && !d.exportedAt ? { ...d, exportedAt: now } : d))
+      : this.drafts.filter((d) => !(d.lotID && lots.has(d.lotID) && d.exportedAt))
+    this.save()
+    return library.setListed(ids, listed)
+  }
+
+  /** An exported card eBay didn't take: back to waiting for the next CSV. */
+  exportAgain(id: string) {
+    const draft = this.drafts.find((d) => d.id === id)
+    if (!draft) return
+    this.update(id, { exportedAt: undefined })
+    if (draft.lotID) library.setListed([draft.lotID], false)
+  }
+
+  clearExported() {
+    this.drafts = this.waiting
+    this.save()
   }
 
   /** Puts right cards already on the list: their language, and photos that were saved after they were listed. */
@@ -205,18 +257,25 @@ class ListingStore extends Observable {
 
   /** Uploads photos that aren't hosted yet, then saves the CSV. Returns a summary, or undefined if cancelled. */
   async export(): Promise<string | undefined> {
-    if (!this.drafts.length) return undefined
+    if (!this.waiting.length) return undefined
     this.exporting = true
     this.changed()
     const problems: string[] = []
     try {
       await this.refresh()
+      const inventory = new Set(library.lots.map((l) => l.id))
+      const drafts = this.waiting.filter((d) => {
+        if (!d.lotID || inventory.has(d.lotID)) return true
+        problems.push(`${d.name}: no longer in inventory, left out`)
+        return false
+      })
+      const included: ListingDraft[] = []
       const hash = await this.userhash()
       const items: ListingItem[] = []
       const known = hosted.all()
       const urls = new Map<string, string>()
       // Every photo eBay needs has to be on the web: upload the ones that aren't yet.
-      const wanted = [...new Set(this.drafts.flatMap((d) => d.photoPaths))]
+      const wanted = [...new Set(drafts.flatMap((d) => d.photoPaths))]
       const paths: string[] = []
       for (const p of wanted) {
         if (await bridge.fileExists(p)) paths.push(p)
@@ -242,10 +301,11 @@ class ListingStore extends Observable {
       }
       await Promise.all([worker(), worker(), worker()])
       const replaced = new Set(hosted.old())
-      for (const d of this.drafts) {
+      for (const d of drafts) {
         const photos = [...new Set([...d.photoPaths.map((p) => urls.get(p)).filter((u): u is string => !!u), ...d.photoURLs.filter((u) => !replaced.has(u))])].slice(0, 24)
         if (!photos.length) problems.push(`${d.name}: no photos`)
         if (d.price === undefined) { problems.push(`${d.name}: no price, left out`); continue }
+        included.push(d)
         items.push({ name: d.name, set: d.set, number: d.number, rarity: d.rarity, year: d.year, japanese: d.japanese, variant: d.variant, price: d.price, quantity: d.quantity, condition: d.condition, photos, sku: d.lotID ? lotSKU({ id: d.lotID }) : undefined })
         // Keep hosted photo URLs with the lot so every device (and the next export) has them.
         if (d.lotID && photos.length) {
@@ -258,7 +318,12 @@ class ListingStore extends Observable {
       const saved = await bridge.saveText(`eBay listings ${stamp}.csv`, buildCSV(items, this.options))
       if (!saved) return undefined
       this.setOptions({ skuStart: this.options.skuStart + items.filter((i) => !i.sku).length })
-      return `Saved ${items.length} ${items.length === 1 ? 'listing' : 'listings'}. Upload the file in eBay Seller Hub → Reports → Uploads.` + (problems.length ? `\n${problems.join('\n')}` : '')
+      const sent = new Set(included.map((d) => d.id))
+      const now = new Date().toISOString()
+      this.drafts = this.drafts.map((d) => (sent.has(d.id) ? { ...d, exportedAt: now } : d))
+      this.save()
+      library.setListed(included.flatMap((d) => (d.lotID ? [d.lotID] : [])), true)
+      return `Saved ${items.length} ${items.length === 1 ? 'listing' : 'listings'}. Upload the file in eBay Seller Hub → Reports → Uploads. They’re now marked Listed.` + (problems.length ? `\n${problems.join('\n')}` : '')
     } finally {
       this.exporting = false
       this.progress = ''

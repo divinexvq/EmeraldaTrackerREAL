@@ -1,0 +1,60 @@
+import { beforeEach, expect, test } from 'vitest'
+const store = new Map<string, string>()
+;(globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
+const { bridge } = await import('../src/engine/bridge')
+const { library } = await import('../src/engine/library')
+const { listings, linkScan } = await import('../src/engine/listings')
+const b = bridge as any
+const lot = (id: string, more = {}) => ({ id, collectionID: 'm', cardID: id, name: id, setName: 'Set', setID: 's', number: '1', rarity: '', imageSmall: '', imageLarge: '', variant: 'normal', quantity: 1, averageCost: 1, acquiredAt: '', notes: '', marketPrice: 5, ...more }) as any
+const price = (l: any) => ({ market: l.marketPrice })
+const status = () => Object.fromEntries(library.lots.map((l) => [l.id[0], !!l.listedAt]))
+let csv = ''
+const [A, B, C, S] = ['a', 'b', 'c', 's'].map((x) => `${x}0000000-0000-4000-8000-000000000000`)
+beforeEach(() => {
+  b.saveText = async (_: string, text: string) => { csv = text; return true }
+  b.getSecret = async () => null
+  library.collections = [{ id: 'm', name: 'Main', createdAt: '', sortIndex: 0 }]
+  library.lots = [lot(A), lot(B), lot(C), lot(S, { grade: 'PSA 10', priceOverride: 9 })]
+  listings.drafts = []
+})
+
+test('export marks exactly the exported cards listed, and never exports them twice', async () => {
+  expect(listings.listLots([library.lots[0], library.lots[3]], price)).toContain('1 card left out')
+  await listings.export()
+  expect(status()).toEqual({ a: true, b: false, c: false, s: false })
+  listings.listLots([library.lots[1]], price)
+  await listings.export()
+  expect(csv.trim().split('\r\n').length).toBe(5) // 4 header rows and only the new card
+  expect(status()).toEqual({ a: true, b: true, c: false, s: false })
+  expect(await listings.export()).toBeUndefined()
+})
+
+test('a cancelled save, a missing price or a sold card does not become listed', async () => {
+  b.saveText = async () => false
+  listings.listLots([library.lots[0]], price)
+  await listings.export()
+  expect(status().a).toBe(false)
+  b.saveText = async () => true
+  listings.listLots([library.lots[1], library.lots[2]], price)
+  listings.update(listings.drafts[1].id, { price: undefined })
+  library.lots = library.lots.filter((l) => l.id !== C)
+  expect(await listings.export()).toContain('no longer in inventory')
+  expect(status()).toEqual({ a: true, b: false, s: false })
+})
+
+test('export again and marking by hand keep the list in step', async () => {
+  listings.listLots([library.lots[0]], price); await listings.export()
+  listings.exportAgain(listings.drafts[0].id)
+  expect([status().a, listings.waiting.length]).toEqual([false, 1])
+  listings.markListed([A], true)
+  expect([status().a, listings.waiting.length]).toEqual([true, 0])
+  listings.markListed([A], false)
+  expect([status().a, listings.drafts.length]).toEqual([false, 0])
+})
+
+test('listed from Photo ID, then added to inventory: one listing, not two', async () => {
+  const d = listings.addCard({ id: '1', name: 'x', set: { id: 's', name: 'S' }, tcgplayer: { prices: { normal: { market: 5 } } } } as any, { scanKey: 'p:0' })
+  linkScan(B, 'p:0', [])
+  listings.listLots([library.lots[1]], price)
+  expect(listings.drafts.map((x) => [x.id, x.lotID])).toEqual([[d.id, B]])
+})

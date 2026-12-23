@@ -93,6 +93,9 @@ function LotInspector({ lotID }: { lotID: string }) {
         <div className="form-row"><label>Collection</label>
           <Select value={lot.collectionID} onChange={(id) => library.move(lot.id, id)} options={library.collections.map((c) => ({ id: c.id, title: c.name }))} />
         </div>
+        <div className="form-row"><label>On eBay</label>
+          <Select value={lot.listedAt ? 'listed' : 'unlisted'} onChange={(v) => listings.markListed([lot.id], v === 'listed')} options={[{ id: 'unlisted', title: 'Unlisted' }, { id: 'listed', title: lot.listedAt ? `Listed ${new Date(lot.listedAt).toLocaleDateString()}` : 'Listed' }]} />
+        </div>
         <div className="form-row"><label>Grade</label>
           <Select value={resolveGrade(lot.grade)} onChange={(g) => library.setGrade(lot.id, g as SlabGrade)} options={SLAB_GRADES.map((g) => ({ id: g, title: g }))} />
         </div>
@@ -133,7 +136,7 @@ function LotInspector({ lotID }: { lotID: string }) {
         <button className="btn no-drag" onClick={() => session.set('removeLotID', lot.id)}>Remove without selling</button>
         <button className="btn no-drag" title="Wrong card? Pick the right one. The SKU stays the same." onClick={() => setChanging(true)}><Replace size={13} /> Change card</button>
         <button className="btn no-drag" onClick={() => setLabel(true)} title={`SKU ${lotSKU(lot)}`}><Printer size={13} /> Label (price / SKU)</button>
-        <button className="btn no-drag" onClick={() => { listings.addLot(lot, session.price(lot)); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}><ShoppingBag size={13} /> List on eBay</button>
+        <button className="btn no-drag" onClick={() => { session.showBanner(listings.listLots([lot], session.price), false, 'coin') }}><ShoppingBag size={13} /> List on eBay</button>
         {!graded && <button className="btn no-drag" disabled={session.isRefreshing} onClick={() => session.refreshCard(lot.cardID)}><RefreshCw size={13} /> Refresh this price</button>}
       </div>
       {changing && <ChangeLotCard lot={lot} onClose={() => setChanging(false)} />}

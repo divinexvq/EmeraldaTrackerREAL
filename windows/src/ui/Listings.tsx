@@ -55,8 +55,9 @@ export function Listings() {
   useStores(listings)
   const [options, setOptions] = useState(false)
   useEffect(() => { listings.refresh() }, [])
-  const missing = listings.drafts.filter((d) => d.price === undefined).length
-  const noPhotos = listings.drafts.filter((d) => !d.photoPaths.length && !d.photoURLs.length).length
+  const { waiting, exported } = listings
+  const missing = waiting.filter((d) => d.price === undefined).length
+  const noPhotos = waiting.filter((d) => !d.photoPaths.length && !d.photoURLs.length).length
   return (
     <div className="screen" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <div className="row base spread wrap" style={{ padding: '44px 28px 14px', gap: 10 }}>
@@ -67,12 +68,12 @@ export function Listings() {
         <div className="row wrap">
           <button className="btn no-drag" onClick={() => setOptions(true)}><Settings2 size={14} /> Listing settings</button>
           {listings.drafts.length > 0 && <button className="btn no-drag" onClick={() => listings.clear()}><Trash2 size={14} /> Clear</button>}
-          <button className="btn gold no-drag" disabled={!listings.drafts.length || listings.exporting} onClick={async () => {
+          <button className="btn gold no-drag" disabled={!waiting.length || listings.exporting} onClick={async () => {
             try {
               const result = await listings.export()
               if (result) { sound.play('success'); session.showBanner(result, result.includes(':') && !result.startsWith('Saved')) }
             } catch (error: any) { session.showBanner(error?.message ?? String(error), true) }
-          }}>{listings.exporting ? <Spinner size={13} /> : <Upload size={14} />} {listings.exporting ? listings.progress || 'Exporting…' : 'Export CSV'}</button>
+          }}>{listings.exporting ? <Spinner size={13} /> : <Upload size={14} />} {listings.exporting ? listings.progress || 'Exporting…' : waiting.length ? `Export ${waiting.length}` : 'Export CSV'}</button>
         </div>
       </div>
       {!listings.drafts.length ? (
@@ -80,12 +81,30 @@ export function Listings() {
       ) : (
         <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px' }}>
           <div className="row spread small faint" style={{ padding: '4px 12px 8px' }}>
-            <span>{listings.drafts.length} {listings.drafts.length === 1 ? 'card' : 'cards'} · next SKU {listings.options.skuPrefix}{String(listings.options.skuStart).padStart(4, '0')}</span>
-            <span>{missing ? `${missing} without a price (left out) · ` : ''}{noPhotos ? `${noPhotos} without photos` : 'All have photos'}</span>
+            <span>{waiting.length} {waiting.length === 1 ? 'card' : 'cards'} waiting · next SKU {listings.options.skuPrefix}{String(listings.options.skuStart).padStart(4, '0')}</span>
+            <span>{missing ? `${missing} without a price (left out) · ` : ''}{!waiting.length ? '' : noPhotos ? `${noPhotos} without photos` : 'All have photos'}</span>
           </div>
           <div className="col" style={{ gap: 4 }}>
-            {listings.drafts.map((d) => <Row key={d.id} draft={d} />)}
+            {waiting.map((d) => <Row key={d.id} draft={d} />)}
           </div>
+          {!waiting.length && <div className="small faint" style={{ padding: '10px 12px' }}>Nothing waiting. In Inventory press Select, then Select unlisted.</div>}
+          {exported.length > 0 && (
+            <>
+              <div className="row spread small" style={{ padding: '22px 12px 8px' }}>
+                <span className="faint">{exported.length} already exported and marked Listed. They won’t go in the next CSV. If eBay didn’t accept one, export it again.</span>
+                <button className="btn small no-drag" onClick={() => listings.clearExported()}>Clear exported</button>
+              </div>
+              <div className="col" style={{ gap: 2 }}>
+                {exported.map((d) => (
+                  <div key={d.id} className="row spread" style={{ padding: '6px 12px', gap: 12 }}>
+                    <CardThumb src={d.image} width={26} />
+                    <div className="grow" style={{ minWidth: 0 }}><div className="small ellipsis">{d.name}</div><div className="tiny faint ellipsis">{d.set} · exported {new Date(d.exportedAt!).toLocaleDateString()}</div></div>
+                    <button className="btn small no-drag" title="Not on eBay after all: put it back to wait for the next CSV, and mark it Unlisted" onClick={() => listings.exportAgain(d.id)}>Export again</button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
       {options && <OptionsSheet onClose={() => setOptions(false)} />}

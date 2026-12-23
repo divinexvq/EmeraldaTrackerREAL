@@ -681,6 +681,18 @@ export class Library extends Observable {
     this.save()
   }
 
+  setListed(ids: string[], listed: boolean): number {
+    const wanted = new Set(ids)
+    let changed = 0
+    this.lots = this.lots.map((l) => {
+      if (!wanted.has(l.id) || !!l.listedAt === listed) return l
+      changed++
+      return clean({ ...l, listedAt: listed ? isoDate() : undefined })
+    })
+    if (changed) this.save()
+    return changed
+  }
+
   updateNotes(id: string, notes: string) {
     const index = this.lots.findIndex((l) => l.id === id)
     if (index < 0 || this.lots[index].notes === notes) return

@@ -16,7 +16,9 @@ import { lotFields, lotSKU } from '../engine/labelstore'
 import { listings } from '../engine/listings'
 
 export function Inventory() {
-  useStores(library, session, settings, priceHistory)
+  useStores(library, session, settings, priceHistory, listings)
+  const [listing, setListing] = useState<'all' | 'unlisted' | 'listed'>('all')
+  const [askedBefore, setAskedBefore] = useState(localStorage.getItem('Emeralda.listedAsked') === '1')
   const [selecting, setSelecting] = useState(false)
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [sellingBundle, setSellingBundle] = useState(false)
@@ -63,10 +65,17 @@ export function Inventory() {
   const query = session.inventoryQuery.trim().toLowerCase()
   let rows = library.lots
   if (session.collectionFilter !== 'all') rows = rows.filter((l) => l.collectionID === session.collectionFilter)
+  if (listing !== 'all') rows = rows.filter((l) => !!l.listedAt === (listing === 'listed'))
   if (query) rows = rows.filter((l) => [l.name, l.setName, l.number, VariantName.display(l.variant), library.collectionName(l.collectionID), lotSKU(l)].some((t) => t.toLowerCase().includes(query)))
   rows = PortfolioMath.sorted(rows, session.inventorySort, session.price)
   const units = rows.reduce((s, l) => s + l.quantity, 0)
   const visible = new Set(rows.map((r) => r.id))
+  const unlisted = rows.filter((l) => !l.listedAt)
+  const chosenListed = chosen.size > 0 && library.lots.every((l) => !chosen.has(l.id) || !!l.listedAt)
+  const onList = new Set(listings.waiting.map((d) => d.lotID))
+  // Before statuses existed, only an eBay export put photo links on a card.
+  const exportedBefore = askedBefore ? [] : library.lots.filter((l) => !l.listedAt && l.photos?.length)
+  const answered = () => { localStorage.setItem('Emeralda.listedAsked', '1'); setAskedBefore(true) }
   const allSelected = visible.size > 0 && [...visible].every((id) => chosen.has(id))
 
   const subtitle = (lot: Lot) => {
@@ -94,16 +103,18 @@ export function Inventory() {
               <>
                 <span className="small muted">{chosen.size} selected</span>
                 <button className="btn small no-drag" disabled={!rows.length} onClick={() => setChosen(allSelected ? new Set([...chosen].filter((id) => !visible.has(id))) : new Set([...chosen, ...visible]))}>{allSelected ? 'Deselect' : 'Select all'}</button>
+                <button className="btn small no-drag" disabled={!unlisted.length} title="Every card shown here that isn’t on eBay yet" onClick={() => { sound.play('select'); setChosen(new Set(unlisted.map((l) => l.id))) }}>Select unlisted ({unlisted.length})</button>
                 <button className="btn small no-drag" onClick={() => { setSelecting(false); setChosen(new Set()) }}>Cancel</button>
                 <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setLabelLots(library.lots.filter((l) => chosen.has(l.id)))}>Labels</button>
                 <button className="btn small no-drag" disabled={!chosen.size} onClick={() => {
-                  const lots = library.lots.filter((l) => chosen.has(l.id))
-                  for (const lot of lots) listings.addLot(lot, session.price(lot))
-                  sound.play('coin')
-                  session.showBanner(`Added ${lots.length} ${plural(lots.length, 'card', 'cards')} to the eBay list.`, false, 'coin')
+                  session.showBanner(listings.listLots(library.lots.filter((l) => chosen.has(l.id)), session.price), false, 'coin')
                 }}>List on eBay</button>
                 <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setMoving([...chosen])}>Move to…</button>
                 <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setPaying([...chosen])}>Price paid…</button>
+                <button className="btn small no-drag" disabled={!chosen.size} title="Only changes the status here, not eBay itself" onClick={() => {
+                  const changed = listings.markListed([...chosen], !chosenListed)
+                  session.showBanner(`${changed} marked ${chosenListed ? 'unlisted' : 'listed'}.`, false, 'success')
+                }}>Mark {chosenListed ? 'unlisted' : 'listed'}</button>
                 <button className="btn small danger no-drag" disabled={!chosen.size} onClick={() => setRemovingChosen(true)}>Remove</button>
                 <button className="btn small gold no-drag" disabled={chosen.size < 2} onClick={() => setSellingBundle(true)}>Sell as bundle</button>
               </>
@@ -125,6 +136,7 @@ export function Inventory() {
             <option value="all">All collections</option>
             {library.collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
+          <Select value={listing} onChange={setListing} title="eBay status" options={[{ id: 'all', title: 'Listed & unlisted' }, { id: 'unlisted', title: 'Unlisted' }, { id: 'listed', title: 'Listed' }]} />
           <select className="select no-drag" value={session.inventorySort} onChange={(e) => { sound.play('select'); session.set('inventorySort', e.target.value as InventorySort) }}>
             {INVENTORY_SORTS.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
           </select>
@@ -133,6 +145,13 @@ export function Inventory() {
           </span>
           <button className="btn no-drag" onClick={() => { sound.play('tap'); setManaging(true) }}><FolderPlus size={14} /> Collections</button>
         </div>
+        {exportedBefore.length > 0 && !session.tradeOpen && (
+          <div className="card row wrap" style={{ gap: 10, padding: '10px 14px' }}>
+            <span className="small grow">{exportedBefore.length} {plural(exportedBefore.length, 'card was', 'cards were')} in an eBay CSV you exported earlier. Mark {exportedBefore.length === 1 ? 'it' : 'them'} as listed, so {exportedBefore.length === 1 ? 'it isn’t' : 'they aren’t'} listed twice?</span>
+            <button className="btn small no-drag" onClick={answered}>No, leave unlisted</button>
+            <button className="btn small gold no-drag" onClick={() => { listings.markListed(exportedBefore.map((l) => l.id), true); sound.play('success'); answered() }}>Mark {exportedBefore.length} listed</button>
+          </div>
+        )}
         {session.tradeOpen && <div className="caption">Click a card to give it in this trade. Click it again to take it off. Switch to Research and choose Take this for the cards you are receiving.</div>}
         {selecting && !session.tradeOpen && <div className="caption">Select cards to label, list, move or remove. Sell as bundle: each card’s sale price is its share of the TCGPlayer market value, multiplied by what you sold the bundle for.</div>}
       </div>
@@ -177,7 +196,10 @@ export function Inventory() {
                     {(session.tradeOpen || selecting) && ((session.tradeOpen ? giving : isChosen) ? <CheckCircle2 size={17} color="var(--gold)" /> : <Circle size={17} className="faint" />)}
                     <CardThumb src={lot.imageSmall} width={36} grade={lot.grade} />
                     <div className="grow">
-                      <div className="ellipsis" style={{ fontWeight: 600 }}>{lot.name}</div>
+                      <div className="row" style={{ gap: 7, minWidth: 0 }}>
+                        <span className="ellipsis" style={{ fontWeight: 600 }}>{lot.name}</span>
+                        <span className={`tag ${lot.listedAt ? 'gold' : ''}`} style={{ flex: 'none' }} title={lot.listedAt ? `Listed ${new Date(lot.listedAt).toLocaleDateString()}` : onList.has(lot.id) ? 'On the eBay list, waiting to be exported' : 'Not on eBay yet'}>{lot.listedAt ? 'Listed' : onList.has(lot.id) ? 'Waiting to export' : 'Unlisted'}</span>
+                      </div>
                       <div className="tiny faint ellipsis">{subtitle(lot)}</div>
                     </div>
                   </div>
@@ -202,7 +224,8 @@ export function Inventory() {
                             <button onClick={() => { close(); setPaying([lot.id]) }}>Change price paid…</button>
                             {library.bundleMates(lot.id).length > 1 && <button onClick={() => { close(); setSelecting(true); setChosen(new Set(library.bundleMates(lot.id).map((l) => l.id))) }}>Select its whole bundle ({library.bundleMates(lot.id).length})</button>}
                             <button onClick={() => { close(); setLabelLots([lot]) }}>Print label (price / SKU)…</button>
-                            <button onClick={() => { close(); listings.addLot(lot, session.price(lot)); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}>List on eBay</button>
+                            <button onClick={() => { close(); session.showBanner(listings.listLots([lot], session.price), false, 'coin') }}>List on eBay</button>
+                            <button onClick={() => { close(); listings.markListed([lot.id], !lot.listedAt); sound.play('select') }}>Mark as {lot.listedAt ? 'unlisted' : 'listed'}</button>
                             <button className="danger" onClick={() => { close(); session.set('removeLotID', lot.id) }}>Remove without selling</button>
                           </>
                         )}
