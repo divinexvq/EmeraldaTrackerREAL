@@ -138,7 +138,14 @@ function features(item: ListingItem) {
   return f + (isAltArt(item) ? ' Alternate Art' : '')
 }
 
-export function listingTitle(item: ListingItem) {
+/** TCGplayer tells some cards apart by number, "Cyndaquil (56)"; the number has its own place. */
+const plainName = (item: ListingItem): ListingItem => {
+  const tail = /^(.+?)\s*\((\d+)\)$/.exec(item.name)
+  return tail && parseInt(tail[2], 10) === parseInt(item.number, 10) ? { ...item, name: tail[1] } : item
+}
+
+export function listingTitle(raw: ListingItem) {
+  const item = plainName(raw)
   // TCGplayer puts the number in some names ("Dewgong - 097/094"): say it once, as printed on the card.
   const inName = /^(.*?)\s+-\s+([A-Za-z]*\d\w*\/\w+)(\s*\(.*\))?$/.exec(item.name)
   const name = inName ? inName[1] + (inName[3] ?? '') : item.name
@@ -152,7 +159,8 @@ export function listingTitle(item: ListingItem) {
 
 export const priceText = (v: number) => v.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
 
-export function listingRow(item: ListingItem, opts: EbayOptions, sku: string): string[] {
+export function listingRow(raw: ListingItem, opts: EbayOptions, sku: string): string[] {
+  const item = plainName(raw)
   const cond = item.condition || opts.defaultCondition
   const v: Record<string, string> = Object.fromEntries(COLUMNS.map((c) => [c, '']))
   Object.assign(v, {

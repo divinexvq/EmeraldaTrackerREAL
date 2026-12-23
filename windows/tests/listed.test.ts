@@ -3,7 +3,7 @@ const store = new Map<string, string>()
 ;(globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
 const { bridge } = await import('../src/engine/bridge')
 const { library } = await import('../src/engine/library')
-const { listings, linkScan } = await import('../src/engine/listings')
+const { listings, linkScan, UPLOAD_WAITS } = await import('../src/engine/listings')
 const b = bridge as any
 const lot = (id: string, more = {}) => ({ id, collectionID: 'm', cardID: id, name: id, setName: 'Set', setID: 's', number: '1', rarity: '', imageSmall: '', imageLarge: '', variant: 'normal', quantity: 1, averageCost: 1, acquiredAt: '', notes: '', marketPrice: 5, ...more }) as any
 const price = (l: any) => ({ market: l.marketPrice })
@@ -16,6 +16,7 @@ beforeEach(() => {
   library.collections = [{ id: 'm', name: 'Main', createdAt: '', sortIndex: 0 }]
   library.lots = [lot(A), lot(B), lot(C), lot(S, { grade: 'PSA 10', priceOverride: 9 })]
   listings.drafts = []
+  listings.options = { ...listings.options, uploadPhotos: false }
 })
 
 test('export marks exactly the exported cards listed, and never exports them twice', async () => {
@@ -57,4 +58,36 @@ test('listed from Photo ID, then added to inventory: one listing, not two', asyn
   linkScan(B, 'p:0', [])
   listings.listLots([library.lots[1]], price)
   expect(listings.drafts.map((x) => [x.id, x.lotID])).toEqual([[d.id, B]])
+})
+
+test('the photo host gives out partway: only cards with all their photos go, the rest carry on next time', async () => {
+  UPLOAD_WAITS.splice(0, 2, 0, 0)
+  listings.options = { ...listings.options, uploadPhotos: true }
+  b.fileExists = async () => true
+  let accepts = 3
+  const sent: string[] = []
+  b.uploadPhoto = async (p: string) => { if (accepts-- <= 0) throw new Error("Error invoking remote method 'uploadPhoto': Error: catbox said: 429"); sent.push(p); return `https://x/${p}` }
+  listings.listLots(library.lots.slice(0, 3), price)
+  for (const d of listings.drafts) listings.update(d.id, { photoPaths: [d.name[0] + '1', d.name[0] + '2'] })
+  const message = await listings.export()
+  expect(message).toContain('Saved 1 listing.')
+  expect(message).toContain('2 cards are still waiting')
+  expect(message).toContain('after 3 (catbox said: 429)')
+  expect(status()).toEqual({ a: true, b: false, c: false, s: false })
+  accepts = 99
+  await listings.export()
+  expect(status()).toEqual({ a: true, b: true, c: true, s: false })
+  expect(csv).toContain('https://x/b1|https://x/b2')
+  expect(csv).not.toContain('https://x/a1')
+})
+
+test('cards that already went out without photos can be put back', () => {
+  listings.listLots([library.lots[0], library.lots[1]], price)
+  listings.update(listings.drafts[0].id, { photoPaths: ['never1', 'never2'] })
+  listings.update(listings.drafts[1].id, { photoPaths: ['a1', 'never3'] }) // one photo made it: eBay may have taken it
+  listings.markListed([A, B], true)
+  expect(listings.withoutPhotos.map((d) => d.lotID)).toEqual([A])
+  listings.putBack(listings.withoutPhotos.map((d) => d.id))
+  expect(status()).toEqual({ a: false, b: true, c: false, s: false })
+  expect(listings.waiting).toHaveLength(1)
 })

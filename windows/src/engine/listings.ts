@@ -6,7 +6,7 @@ import { PortfolioMath } from './math'
 import { bestPrice, isJapanese, Lot, priceMap, RemoteCard, resolveCondition, resolveGrade, TCGPrice, VariantName } from './models'
 import { cardIndex } from './recognizer'
 import { session } from './session'
-import { newID, Observable } from './util'
+import { newID, Observable, sleep } from './util'
 
 // The eBay list: cards waiting to be listed, with their price, condition and photos.
 // Export uploads the photos (catbox.moe, like the Card Identifier) and writes the File Exchange CSV.
@@ -98,6 +98,9 @@ export function sharePhotos(scanKey: string, paths: string[]) {
   for (const lot of lots) lotPhotos.set(lot, paths)
   for (const d of listings.drafts) if (d.scanKey === scanKey || (d.lotID && lots.has(d.lotID))) listings.update(d.id, { photoPaths: paths })
 }
+
+/** Seconds to wait before each retry when the photo host refuses. */
+export const UPLOAD_WAITS = [30, 90]
 
 class ListingStore extends Observable {
   drafts: ListingDraft[] = this.read()
@@ -200,6 +203,20 @@ class ListingStore extends Observable {
     if (draft.lotID) library.setListed([draft.lotID], false)
   }
 
+  /** Exported before their photos made it online, so eBay will have turned them down. */
+  get withoutPhotos() {
+    const known = hosted.all()
+    return this.exported.filter((d) => d.photoPaths.length && !d.photoURLs.length && !d.photoPaths.some((p) => known[p]))
+  }
+
+  putBack(ids: string[]) {
+    const back = new Set(ids)
+    const lots = this.drafts.flatMap((d) => (back.has(d.id) && d.lotID ? [d.lotID] : []))
+    this.drafts = this.drafts.map((d) => (back.has(d.id) ? { ...d, exportedAt: undefined } : d))
+    this.save()
+    library.setListed(lots, false)
+  }
+
   clearExported() {
     this.drafts = this.waiting
     this.save()
@@ -285,25 +302,42 @@ class ListingStore extends Observable {
       if (paths.length && !this.options.uploadPhotos) problems.push(`${paths.length} ${paths.length === 1 ? 'photo wasn’t' : 'photos weren’t'} uploaded (photo upload is off), so eBay can’t use them`)
       const queue = this.options.uploadPhotos ? [...paths] : []
       const count = queue.length
-      let done = 0
-      const worker = async () => {
-        for (let path = queue.shift(); path; path = queue.shift()) {
-          this.progress = `Uploading photos ${done + 1} of ${count}…`
+      // One at a time, and no hammering: when the photo host stops accepting, wait, try twice more, then stop.
+      let uploaded = 0
+      let stopped = ''
+      while (queue.length && !stopped) {
+        const path = queue[0]
+        for (let attempt = 0; ; attempt++) {
+          this.progress = `Uploading photo ${count - queue.length + 1} of ${count}…`
           this.changed()
           try {
             const url = await bridge.uploadPhoto(path, hash)
             if (!/^https:\/\//.test(url)) throw new Error('the upload didn’t return a link')
             urls.set(path, url)
             hosted.set(path, url)
-          } catch (error: any) { problems.push(`${path.split(/[\\/]/).pop()}: ${error?.message ?? error}`) }
-          done++
+            uploaded++
+            break
+          } catch (error: any) {
+            const why = String(error?.message ?? error).replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '')
+            if (/couldn['’]t open/i.test(why)) { problems.push(`${path.split(/[\\/]/).pop()}: ${why}`); break } // this picture, not the host
+            if (attempt >= UPLOAD_WAITS.length) { stopped = why; break }
+            for (let left = UPLOAD_WAITS[attempt]; left > 0; left--) {
+              this.progress = `Photo host is refusing, trying again in ${left}s…`
+              this.changed()
+              await sleep(1000)
+            }
+          }
         }
+        if (!stopped) queue.shift()
       }
-      await Promise.all([worker(), worker(), worker()])
+      const unsent = new Set(this.options.uploadPhotos ? paths.filter((p) => !urls.has(p)) : [])
+      let held = 0
       const replaced = new Set(hosted.old())
       for (const d of drafts) {
         const photos = [...new Set([...d.photoPaths.map((p) => urls.get(p)).filter((u): u is string => !!u), ...d.photoURLs.filter((u) => !replaced.has(u))])].slice(0, 24)
-        if (!photos.length) problems.push(`${d.name}: no photos`)
+        // Never send a card without its photos: it waits here for the next export.
+        if (d.photoPaths.some((p) => unsent.has(p))) { held++; continue }
+        if (!photos.length && this.options.uploadPhotos) { problems.push(`${d.name}: no photos, left out (eBay needs at least one)`); continue }
         if (d.price === undefined) { problems.push(`${d.name}: no price, left out`); continue }
         included.push(d)
         items.push({ name: d.name, set: d.set, number: d.number, rarity: d.rarity, year: d.year, japanese: d.japanese, variant: d.variant, price: d.price, quantity: d.quantity, condition: d.condition, photos, sku: d.lotID ? lotSKU({ id: d.lotID }) : undefined })
@@ -313,6 +347,7 @@ class ListingStore extends Observable {
         }
       }
       this.progress = ''
+      if (held) problems.unshift(`${held} ${held === 1 ? 'card is' : 'cards are'} still waiting because their photos aren’t uploaded.${stopped ? ` The photo host stopped accepting them after ${uploaded} (${stopped}).` : ''} Export again later: it carries on from there.`)
       if (!items.length) return problems.join('\n') || 'Nothing to export.'
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
       const saved = await bridge.saveText(`eBay listings ${stamp}.csv`, buildCSV(items, this.options))

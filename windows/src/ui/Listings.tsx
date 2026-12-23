@@ -90,6 +90,12 @@ export function Listings() {
           {!waiting.length && <div className="small faint" style={{ padding: '10px 12px' }}>Nothing waiting. In Inventory press Select, then Select unlisted.</div>}
           {exported.length > 0 && (
             <>
+              {listings.withoutPhotos.length > 0 && (
+                <div className="card row wrap" style={{ gap: 10, padding: '10px 14px', marginTop: 18 }}>
+                  <span className="small grow">{listings.withoutPhotos.length} exported {listings.withoutPhotos.length === 1 ? 'card' : 'cards'} went out without photos, because the upload stopped partway. eBay needs a photo, so export them again.</span>
+                  <button className="btn small gold no-drag" onClick={() => { listings.putBack(listings.withoutPhotos.map((d) => d.id)); sound.play('success') }}>Put {listings.withoutPhotos.length} back</button>
+                </div>
+              )}
               <div className="row spread small" style={{ padding: '22px 12px 8px' }}>
                 <span className="faint">{exported.length} already exported and marked Listed. They won’t go in the next CSV. If eBay didn’t accept one, export it again.</span>
                 <button className="btn small no-drag" onClick={() => listings.clearExported()}>Clear exported</button>
