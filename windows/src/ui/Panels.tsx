@@ -45,8 +45,8 @@ export function TradeColumn() {
   const percent = settings.tradePercent
 
   useEffect(() => {
-    for (const id of new Set(session.tradeLines.map((l) => l.card.id))) session.ensureConditions(id, session.listingLanguage(id))
-  }, [session.tradeLines.map((l) => l.card.id).join('|')])
+    for (const l of session.tradeLines) session.ensureConditions(l.card.id, session.listingLanguage(l.card.id), l.variant)
+  }, [session.tradeLines.map((l) => l.card.id + l.variant).join('|')])
 
   const offerBasis = (offer: TradeOffer) => {
     if (offer.estimate && offer.estimate > 0) return offer.estimate
@@ -63,13 +63,13 @@ export function TradeColumn() {
   const basis = (line: TradeLine) => {
     if (line.estimate && line.estimate > 0) return line.estimate
     const condition = resolveCondition(line.condition)
-    return conditionPrice(publishedMarket(line.card, line.variant), condition, session.conditionListing(line.card.id, condition))
+    return conditionPrice(publishedMarket(line.card, line.variant), condition, session.conditionListing(line.card.id, condition, line.variant))
   }
   const playedMarket = (line: TradeLine) => {
     const condition = resolveCondition(line.condition)
     if (condition === NEAR_MINT) return undefined
     if (line.estimate && line.estimate > 0) return line.estimate
-    return session.conditionListing(line.card.id, condition)
+    return session.conditionListing(line.card.id, condition, line.variant)
   }
 
   const incomingReady = session.tradeLines.length > 0 && session.tradeLines.every((l) => basis(l) !== undefined)
@@ -150,7 +150,7 @@ export function TradeColumn() {
               <div className="form-row"><label>{publishedMarket(line.card, line.variant) === undefined ? 'Market' : 'Market override'}</label>
                 <MoneyField usd={market ?? 0} onChange={(v) => session.updateTradeLine(line.id, (l) => {
                   const condition = resolveCondition(l.condition)
-                  const automatic = conditionPrice(publishedMarket(l.card, l.variant), condition, session.conditionListing(l.card.id, condition))
+                  const automatic = conditionPrice(publishedMarket(l.card, l.variant), condition, session.conditionListing(l.card.id, condition, l.variant))
                   return { ...l, estimate: automatic !== undefined && Math.abs(v - automatic) < 0.02 ? undefined : v > 0 ? v : undefined }
                 })} />
               </div>
@@ -181,14 +181,14 @@ export function BundleColumn() {
   const percent = settings.bundlePercent
 
   useEffect(() => {
-    for (const id of new Set(session.bundleLines.map((l) => l.card.id))) session.ensureConditions(id, session.listingLanguage(id))
-  }, [session.bundleLines.map((l) => l.card.id).join('|')])
+    for (const l of session.bundleLines) session.ensureConditions(l.card.id, session.listingLanguage(l.card.id), l.variant)
+  }, [session.bundleLines.map((l) => l.card.id + l.variant).join('|')])
 
   const basis = (line: BundleLine) => {
     if (resolveGrade(line.grade) !== 'Raw') return line.estimate && line.estimate > 0 ? line.estimate : undefined
     if (line.estimate && line.estimate > 0) return line.estimate
     const condition = resolveCondition(line.condition)
-    return conditionPrice(publishedMarket(line.card, line.variant), condition, session.conditionListing(line.card.id, condition))
+    return conditionPrice(publishedMarket(line.card, line.variant), condition, session.conditionListing(line.card.id, condition, line.variant))
   }
   const marketTotal = session.bundleLines.reduce((s, l) => s + (basis(l) ?? 0) * l.quantity, 0)
   const suggested = percentOf(marketTotal, percent)
@@ -212,7 +212,7 @@ export function BundleColumn() {
         unitCost: share.unitCost,
         condition: line.condition,
         grade: line.grade,
-        market: graded ? basis(line) : condition !== NEAR_MINT ? (line.estimate ?? session.conditionListing(line.card.id, condition)) : undefined
+        market: graded ? basis(line) : condition !== NEAR_MINT ? (line.estimate ?? session.conditionListing(line.card.id, condition, line.variant)) : undefined
       }
     })
     const before = new Set(library.lots.map((l) => l.id))
@@ -221,6 +221,10 @@ export function BundleColumn() {
     const added = library.lots.filter((l) => !before.has(l.id))
     // Lots are added in the bundle's order: keep each scanned card's photos with its lot for eBay.
     session.bundleLines.forEach((line, i) => { if (added[i]) linkScan(added[i].id, line.scanKey, line.photoPaths) })
+    // No published price (a rare 1st Edition, say): the market typed in the bundle is the card's price.
+    session.bundleLines.forEach((line, i) => {
+      if (added[i] && line.estimate && resolveGrade(line.grade) === 'Raw' && added[i].marketPrice === undefined) library.setOverride(added[i].id, line.estimate)
+    })
     session.closeBundle()
     session.showBanner(message, false, 'coin')
     // The new cards now have SKUs: open the print window straight away if asked.

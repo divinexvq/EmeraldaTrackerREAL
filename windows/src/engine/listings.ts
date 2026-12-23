@@ -167,6 +167,17 @@ class ListingStore extends Observable {
     if (changed) this.save()
   }
 
+  /** A scanned card was corrected in Photo ID (a different card, or its edition) while on the list. */
+  changeScan(scanKey: string, was: string, card: RemoteCard, variant: string) {
+    const prices = priceMap(card)
+    for (const d of this.drafts) if (d.scanKey === scanKey && d.cardID === was && !d.lotID) this.update(d.id, {
+      cardID: card.id, name: card.name, set: card.set.name,
+      number: card.set.printedTotal && card.number && !card.number.includes('/') ? `${card.number}/${card.set.printedTotal}` : card.number ?? '',
+      rarity: card.rarity ?? '', year: (card.set.releaseDate ?? '').slice(0, 4), japanese: isJapanese(card), variant,
+      price: audListPrice(undefined, bestPrice(prices[variant])), image: card.images?.small
+    })
+  }
+
   /** The lot turned out to be a different card: correct its listing too. Photos, condition and SKU stay. */
   changeCard(lot: Lot, quote: TCGPrice | undefined) {
     for (const d of this.drafts) if (d.lotID === lot.id) this.update(d.id, {

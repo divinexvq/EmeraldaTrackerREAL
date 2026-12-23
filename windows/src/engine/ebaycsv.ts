@@ -122,7 +122,7 @@ function parallel(item: ListingItem) {
   const out: string[] = []
   if (v.includes('|')) { out.push(v.split('|')[0]); v = v.split('|')[1] }
   if (v.startsWith('1stEdition')) out.push('1st Edition')
-  else if (WOTC_SETS.test(item.set) && (item.year || '9999') <= '2003') out.push('Unlimited')
+  else if (v.startsWith('unlimited') || (WOTC_SETS.test(item.set) && (item.year || '9999') <= '2003')) out.push('Unlimited')
   if (v === 'reverseHolofoil') out.push('Reverse Holo')
   if (isAltArt(item)) out.push('Alternate Art')
   return [...new Set(out)].join(' ')

@@ -1,3 +1,4 @@
+import { isEditionVariant, withEditions } from './editions'
 import { editDistance, pokemonNames, setCatalog } from './catalog'
 import { conditionLadder, ConditionQuote } from './feeds'
 import { library, Library } from './library'
@@ -372,18 +373,37 @@ export class Session extends Observable {
     }
     const condition = resolveCondition(lot.condition)
     if (condition !== NEAR_MINT) {
-      const listing = this.conditionListing(lot.cardID, condition)
+      const listing = this.conditionListing(lot.cardID, condition, lot.variant)
       if (listing !== undefined) return { market: listing }
       if (lot.marketPrice && lot.marketPrice > 0) return { market: lot.marketPrice }
       return undefined
     }
     if (lot.marketPrice && lot.marketPrice > 0) return clean({ low: lot.lowPrice, mid: lot.midPrice, high: lot.highPrice, market: lot.marketPrice })
-    return this.adjusted(this.detailCache.get(lot.cardID) ? priceMap(this.detailCache.get(lot.cardID)!)[lot.variant] : undefined, lot.cardID, lot.condition)
+    return this.adjusted(this.detailCache.get(lot.cardID) ? priceMap(this.detailCache.get(lot.cardID)!)[lot.variant] : undefined, lot.cardID, lot.condition, lot.variant)
   }
 
-  conditionListing(cardID: string, condition: CardCondition): number | undefined {
+  /** Condition prices are per card, except 1st Edition and Unlimited, which have their own. */
+  private conditionKey(cardID: string, variant?: string) { return isEditionVariant(variant) ? `${cardID}|${variant}` : cardID }
+
+  private forgetConditions(cardID: string) {
+    for (const key of [...this.conditionCache.keys()]) if (key === cardID || key.startsWith(`${cardID}|`)) this.conditionCache.delete(key)
+  }
+
+  /** Condition prices for every printing of this card that's in inventory. */
+  private async ensureLotConditions(id: string) {
+    const variants = new Map(this.lib.lots.filter((l) => l.cardID === id && resolveCondition(l.condition) !== NEAR_MINT).map((l) => [this.conditionKey(id, l.variant), l.variant]))
+    for (const variant of variants.values()) await this.ensureConditions(id, this.listingLanguage(id), variant)
+  }
+
+  /** A card's current price, with each edition's own when inventory has one. */
+  private async fetchCard(id: string, force = false): Promise<RemoteCard> {
+    const card = await cardByID(id)
+    return this.lib.lots.some((l) => l.cardID === id && isEditionVariant(l.variant)) ? withEditions(card, force) : card
+  }
+
+  conditionListing(cardID: string, condition: CardCondition, variant?: string): number | undefined {
     if (condition === NEAR_MINT) return undefined
-    const price = this.conditionCache.get(cardID)?.find((q) => q.id === condition)?.price
+    const price = this.conditionCache.get(this.conditionKey(cardID, variant))?.find((q) => q.id === condition)?.price
     return price && price > 0 ? price : undefined
   }
 
@@ -392,19 +412,20 @@ export class Session extends Observable {
     return card && isJapanese(card) ? 'Japanese' : 'English'
   }
 
-  async ensureConditions(cardID: string, language: string) {
-    if (this.conditionCache.get(cardID)?.some((q) => q.price !== undefined)) return
-    const { quotes } = await conditionLadder(cardID, language)
+  async ensureConditions(cardID: string, language: string, variant?: string) {
+    const key = this.conditionKey(cardID, variant)
+    if (this.conditionCache.get(key)?.some((q) => q.price !== undefined)) return
+    const { quotes } = await conditionLadder(cardID, language, key === cardID ? undefined : VariantName.display(variant!))
     if (quotes.length) {
-      this.conditionCache.set(cardID, quotes)
+      this.conditionCache.set(key, quotes)
       this.changed()
     }
   }
 
-  private adjusted(quote: TCGPrice | undefined, cardID: string, raw?: string): TCGPrice | undefined {
+  private adjusted(quote: TCGPrice | undefined, cardID: string, raw?: string, variant?: string): TCGPrice | undefined {
     const condition = resolveCondition(raw)
     const nm = quote?.market ?? bestPrice(quote)
-    const listing = this.conditionListing(cardID, condition)
+    const listing = this.conditionListing(cardID, condition, variant)
     const priced = conditionPrice(nm, condition, listing)
     if (priced === undefined) return quote
     if (condition === NEAR_MINT || listing === undefined) return quote
@@ -431,9 +452,9 @@ export class Session extends Observable {
       while (queue.length) {
         const id = queue.pop()!
         try {
-          const card = await cardByID(id)
+          const card = await this.fetchCard(id)
           this.detailCache.set(id, card)
-          this.conditionCache.delete(id)
+          this.forgetConditions(id)
           fetched.add(id)
           updated += 1
         } catch {
@@ -445,8 +466,8 @@ export class Session extends Observable {
     await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker))
     for (const id of fetched) {
       if (this.lib.lots.some((l) => l.cardID === id && resolveCondition(l.condition) !== NEAR_MINT)) {
-        this.conditionCache.delete(id)
-        await this.ensureConditions(id, this.listingLanguage(id))
+        this.forgetConditions(id)
+        await this.ensureLotConditions(id)
       }
     }
     this.persistInventoryQuotes(fetched)
@@ -460,10 +481,10 @@ export class Session extends Observable {
 
   async refreshCard(id: string) {
     try {
-      const card = await cardByID(id)
+      const card = await this.fetchCard(id, true)
       this.detailCache.set(id, card)
-      this.conditionCache.delete(id)
-      if (this.lib.lots.some((l) => l.cardID === id && resolveCondition(l.condition) !== NEAR_MINT)) await this.ensureConditions(id, this.listingLanguage(id))
+      this.forgetConditions(id)
+      if (this.lib.lots.some((l) => l.cardID === id && resolveCondition(l.condition) !== NEAR_MINT)) await this.ensureLotConditions(id)
       this.persistInventoryQuotes(new Set([id]))
       this.lib.captureSnapshot()
       this.showBanner(`Price updated for ${card.name}.`, false, 'refresh')
@@ -476,9 +497,9 @@ export class Session extends Observable {
     const missing = this.lib.lots.some((l) => l.cardID === id && (l.marketPrice ?? 0) <= 0 && resolveGrade(l.grade) === 'Raw')
     if (!missing) return
     if (!this.detailCache.has(id)) {
-      try { this.detailCache.set(id, await cardByID(id)) } catch { return }
+      try { this.detailCache.set(id, await this.fetchCard(id)) } catch { return }
     }
-    if (this.lib.lots.some((l) => l.cardID === id && resolveCondition(l.condition) !== NEAR_MINT && (l.marketPrice ?? 0) <= 0)) await this.ensureConditions(id, this.listingLanguage(id))
+    if (this.lib.lots.some((l) => l.cardID === id && resolveCondition(l.condition) !== NEAR_MINT && (l.marketPrice ?? 0) <= 0)) await this.ensureLotConditions(id)
     this.persistInventoryQuotes(new Set([id]))
     this.changed()
   }
@@ -494,12 +515,12 @@ export class Session extends Observable {
       const card = this.detailCache.get(lot.cardID)
       const condition = resolveCondition(lot.condition)
       if (condition !== NEAR_MINT) {
-        const listing = this.conditionListing(lot.cardID, condition)
+        const listing = this.conditionListing(lot.cardID, condition, lot.variant)
         if (listing !== undefined) updates.push({ id: lot.id, market: listing, url: card?.tcgplayer?.url })
         continue
       }
       const raw = card ? fetchedQuote(lot, card) : undefined
-      const priced = this.adjusted(raw, lot.cardID, lot.condition)
+      const priced = this.adjusted(raw, lot.cardID, lot.condition, lot.variant)
       const market = priced?.market ?? bestPrice(priced)
       if (!market || market <= 0) continue
       updates.push({ id: lot.id, market, low: priced?.low, mid: priced?.mid, high: priced?.high, url: card?.tcgplayer?.url })
@@ -591,6 +612,8 @@ function fetchedQuote(lot: Lot, card: RemoteCard): TCGPrice | undefined {
   if (exact && (exact.market ?? bestPrice(exact) ?? 0) > 0) return exact
   const folded = Object.entries(prices).find(([key]) => key.toLowerCase() === lot.variant.toLowerCase())?.[1]
   if (folded && (folded.market ?? bestPrice(folded) ?? 0) > 0) return folded
+  // A 1st Edition card with no price of its own must not take the ordinary card's.
+  if (isEditionVariant(lot.variant)) return undefined
   const priced = Object.values(prices).filter((p) => (p.market ?? bestPrice(p) ?? 0) > 0)
   return priced.length === 1 ? priced[0] : undefined
 }

@@ -37,22 +37,22 @@ export function AddLotSheet() {
   const [marketInput, setMarketInput] = useState(0)
   const close = () => session.set('addRequest', undefined)
 
-  const shownMarket = (quote: TCGPrice | undefined, c: CardCondition = condition) => conditionPrice(quote?.market ?? bestPrice(quote), c, session.conditionListing(card.id, c))
+  const shownMarket = (quote: TCGPrice | undefined, c: CardCondition = condition, v = variant) => conditionPrice(quote?.market ?? bestPrice(quote), c, session.conditionListing(card.id, c, v))
   const [unitCost, setUnitCost] = useState(() => grade === 'Raw' ? shownMarket(prices[request.variant]) ?? 0 : 0)
 
   useEffect(() => {
     if (grade !== 'Raw') return
-    session.ensureConditions(card.id, isJapanese(card) ? 'Japanese' : 'English').then(() => {
+    session.ensureConditions(card.id, isJapanese(card) ? 'Japanese' : 'English', variant).then(() => {
       const nm = prices[variant]?.market ?? bestPrice(prices[variant])
       const next = shownMarket(prices[variant])
       setUnitCost((current) => (current === 0 || (nm !== undefined && Math.abs(current - nm) < 0.001)) && next !== undefined ? next : current)
     })
-  }, [card.id, condition, grade])
+  }, [card.id, condition, grade, variant])
 
   const changeVariant = (next: string) => {
     if (grade === 'Raw') {
       const previous = shownMarket(prices[variant])
-      if (unitCost === 0 || (previous !== undefined && Math.abs(unitCost - previous) < 0.001)) setUnitCost(shownMarket(prices[next]) ?? unitCost)
+      if (unitCost === 0 || (previous !== undefined && Math.abs(unitCost - previous) < 0.001)) setUnitCost(shownMarket(prices[next], condition, next) ?? unitCost)
     }
     setVariant(next)
   }
@@ -70,7 +70,7 @@ export function AddLotSheet() {
   }
 
   const market = shownMarket(prices[variant])
-  const playedMarket = condition === NEAR_MINT ? undefined : session.conditionListing(card.id, condition)
+  const playedMarket = condition === NEAR_MINT ? undefined : session.conditionListing(card.id, condition, variant)
   const commit = () => {
     let destination = collectionID
     if (newName.trim()) destination = library.createCollection(newName) ?? destination

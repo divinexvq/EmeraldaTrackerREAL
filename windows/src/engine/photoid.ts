@@ -1,7 +1,8 @@
 import { bridge } from './bridge'
 import { coreName } from './catalog'
 import { bestPrice, CardCondition, priceMap, RemoteCard, SlabGrade, VariantName, SLAB_GRADES } from './models'
-import { sharePhotos } from './listings'
+import { couldBeFirstEdition, Edition, editionVariant, isEditionVariant, withEditionKey, withEditions } from './editions'
+import { listings, sharePhotos } from './listings'
 import { scanner } from './scanner'
 import { session } from './session'
 import { settings } from './settings'
@@ -281,17 +282,37 @@ export interface ScanCard {
   photoPaths: string[]
   backCrop?: string
   asking?: boolean
+  /** Set by hand, for this card or all of them. */
+  edition?: Edition
+  /** Its edition's own price is being fetched. */
+  pricing?: boolean
 }
 
 export const chosenCard = (card: ScanCard) => card.candidates.find((c) => c.id === card.chosenID)
 
+/** 1st Edition or not: what was picked, or else what Claude read. */
+export const scanEdition = (card: ScanCard): Edition | undefined => card.edition ?? (readVariantKey(card.read)?.startsWith('1st') ? '1st' : undefined)
+
+/** The printing to price, label and list this card as. */
+export function scanVariant(card: ScanCard): string | undefined {
+  const chosen = chosenCard(card)
+  if (!chosen) return undefined
+  const edition = scanEdition(card)
+  if (edition === '1st') return editionVariant(chosen, '1st')
+  const wanted = readVariantKey(card.read)
+  const prices = priceMap(chosen)
+  if (edition === 'unlimited' && wanted !== 'reverseHolofoil') {
+    const unlimited = editionVariant(chosen, 'unlimited')
+    if (isEditionVariant(unlimited)) return unlimited
+  }
+  if (wanted && !wanted.startsWith('1st') && prices[wanted]) return wanted
+  return VariantName.defaultFor(chosen)
+}
+
 export function scanPrice(card: ScanCard): number | undefined {
   const chosen = chosenCard(card)
   if (!chosen) return undefined
-  const prices = priceMap(chosen)
-  const wanted = readVariantKey(card.read)
-  const variant = wanted && prices[wanted] ? wanted : VariantName.preferred(prices, chosen.rarity)
-  return variant ? bestPrice(prices[variant]) : undefined
+  return bestPrice(priceMap(chosen)[scanVariant(card)!])
 }
 
 export type ScanSelection = { photo: string } | { card: string } | undefined
@@ -478,6 +499,77 @@ class ScanStore extends Observable {
     return `${card.photoID}:${Math.max(0, photo?.cardIDs.indexOf(card.id) ?? 0)}`
   }
 
+  /** Marks cards 1st Edition or not. For many at once, cards too new to have a 1st Edition are left alone. */
+  setEdition(ids: string[], edition: Edition) {
+    let changed = 0
+    let skipped = 0
+    for (const id of ids) {
+      const card = this.cards.get(id)
+      const chosen = card && chosenCard(card)
+      if (!card || !chosen) continue
+      if (ids.length > 1 && edition === '1st' && !couldBeFirstEdition(chosen)) { skipped++; continue }
+      this.patchCard(id, { edition })
+      changed++
+    }
+    sound.play('select')
+    if (ids.length > 1) {
+      const what = edition === '1st' ? '1st Edition' : 'not 1st Edition'
+      session.showBanner(`${changed} ${changed === 1 ? 'card' : 'cards'} set to ${what}.${skipped ? ` ${skipped} left alone: too new to have a 1st Edition.` : ''}`, false)
+    }
+  }
+
+  private pricingNow = 0
+  private pricingQueue: (() => void)[] = []
+
+  /** Fetches the edition's own price, a few cards at a time, and corrects the card wherever it has been added. */
+  private async priceEdition(id: string) {
+    const ready = () => {
+      const card = this.cards.get(id)
+      const chosen = card && chosenCard(card)
+      return card && chosen ? { card, chosen } : undefined
+    }
+    let now = ready()
+    if (!now || (scanEdition(now.card) === 'unlimited' && !couldBeFirstEdition(now.chosen))) return
+    // Until the price arrives it has none, rather than the ordinary card's.
+    this.replaceChosen(id, withEditionKey(now.chosen, scanVariant(now.card)!))
+    this.patchCard(id, { pricing: true })
+    if (this.pricingNow >= 3) await new Promise<void>((go) => this.pricingQueue.push(go))
+    this.pricingNow++
+    try {
+      now = ready()
+      if (now) {
+        const priced = await withEditions(now.chosen)
+        const later = ready()
+        if (later && later.chosen.id === priced.id) this.replaceChosen(id, withEditionKey(priced, editionVariant(priced, scanEdition(later.card) ?? 'unlimited')))
+      }
+    } finally {
+      this.pricingNow--
+      this.pricingQueue.shift()?.()
+      this.patchCard(id, { pricing: false })
+    }
+  }
+
+  private replaceChosen(id: string, chosen: RemoteCard) {
+    const card = this.cards.get(id)
+    if (!card) return
+    this.patchCard(id, { candidates: card.candidates.map((c) => (c.id === chosen.id ? chosen : c)) })
+    this.correctAdded(id, chosen.id)
+  }
+
+  /** The same card in the open bundle and on the eBay list follows what Photo ID says, unless it was changed to another card there. */
+  private correctAdded(id: string, was: string) {
+    const card = this.cards.get(id)
+    const chosen = card && chosenCard(card)
+    if (!card || !chosen) return
+    const key = this.keyOf(card)
+    const variant = scanVariant(card)!
+    for (const line of session.bundleLines) if (line.scanKey === key && line.card.id === was) {
+      const same = line.card.id === chosen.id && line.variant === variant
+      session.updateBundleLine(line.id, (l) => ({ ...l, card: chosen, variant, estimate: l.grade || same ? l.estimate : undefined }))
+    }
+    listings.changeScan(key, was, chosen, variant)
+  }
+
   async savePhotosAgain(photoID: string) {
     await this.saveCardPhotos(photoID)
     const photo = this.photos.find((p) => p.id === photoID)
@@ -500,6 +592,7 @@ class ScanStore extends Observable {
     const next = { ...card, ...change }
     this.cards.set(id, next)
     if (change.photoPaths) sharePhotos(this.keyOf(next), next.photoPaths)
+    if (('chosenID' in change || 'edition' in change) && next.chosenID && scanEdition(next)) this.priceEdition(id)
     this.changed()
   }
 
@@ -791,11 +884,7 @@ class ScanStore extends Observable {
     if (!scan) return
     const candidates = scan.candidates.some((c) => c.id === card.id) ? scan.candidates : [card, ...scan.candidates]
     this.patchCard(cardID, { candidates, chosenID: card.id })
-    // Already in the open bundle: correct it there too.
-    const key = this.keyOf(scan)
-    for (const line of session.bundleLines) if (line.scanKey === key && line.card.id !== card.id) {
-      session.updateBundleLine(line.id, (l) => ({ ...l, card, variant: priceMap(card)[l.variant] ? l.variant : VariantName.defaultFor(card), estimate: l.grade ? l.estimate : undefined }))
-    }
+    if (scan.chosenID) this.correctAdded(cardID, scan.chosenID)
     sound.play('select')
   }
 
@@ -815,7 +904,7 @@ class ScanStore extends Observable {
       const chosen = chosenCard(card)
       const price = scanPrice(card)
       lines.push([
-        cell(photo.name), cell(r.position), cell(r.name), cell(r.name_printed), cell(r.language), cell(r.set_name), cell(r.set_code), cell(r.number), cell(r.rarity), cell(r.variant),
+        cell(photo.name), cell(r.position), cell(r.name), cell(r.name_printed), cell(r.language), cell(r.set_name), cell(r.set_code), cell(r.number), cell(r.rarity), cell(chosen ? VariantName.display(scanVariant(card)!) : r.variant),
         cell(r.condition?.grade), cell(r.graded ? [r.graded.company, r.graded.grade].filter(Boolean).join(' ') : undefined), cell(r.confidence),
         cell(chosen?.id), cell(chosen?.name), cell(price !== undefined ? price.toFixed(2) : undefined), cell(chosen?.tcgplayer?.url)
       ].join(','))

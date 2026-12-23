@@ -82,7 +82,7 @@ export function ChangeLotCard({ lot, onClose }: { lot: Lot; onClose: () => void 
       const changed = library.lots.find((l) => l.id === lot.id)!
       listings.changeCard(changed, session.price(changed))
       if (resolveGrade(changed.grade) === 'Raw' && resolveCondition(changed.condition) !== NEAR_MINT) {
-        session.ensureConditions(card.id, session.listingLanguage(card.id)).then(() => {
+        session.ensureConditions(card.id, session.listingLanguage(card.id), variant).then(() => {
           const now = library.lots.find((l) => l.id === lot.id)
           if (now?.cardID === card.id) listings.changeCard(now, session.price(now))
         }).catch(() => undefined)

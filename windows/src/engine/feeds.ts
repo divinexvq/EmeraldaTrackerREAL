@@ -71,10 +71,10 @@ async function data(request: Parameters<typeof getJSON>[0]): Promise<any | null>
   return null
 }
 
-async function lowestListing(productID: number, condition: string, language: string): Promise<{ price?: number; shipping?: number } | null> {
+async function lowestListing(productID: number, condition: string, language: string, printing?: string): Promise<{ price?: number; shipping?: number } | null> {
   const body = {
     filters: {
-      term: { sellerStatus: 'Live', channelId: 0, language: [language], condition: [condition] },
+      term: { sellerStatus: 'Live', channelId: 0, language: [language], condition: [condition], ...(printing ? { printing: [printing] } : {}) },
       range: { quantity: { gte: 1 } },
       exclude: { channelExclusion: [0] }
     },
@@ -95,13 +95,13 @@ async function lowestListing(productID: number, condition: string, language: str
   return row ? { price: num(row.price), shipping: num(row.shippingPrice) } : {}
 }
 
-export async function conditionLadder(productID: string, language: string): Promise<{ quotes: ConditionQuote[]; note?: string }> {
+export async function conditionLadder(productID: string, language: string, printing?: string): Promise<{ quotes: ConditionQuote[]; note?: string }> {
   const id = parseInt(productID, 10)
   const blank = CONDITIONS.map((c) => ({ id: c.raw, name: c.raw, shortName: c.short }) as ConditionQuote)
   if (!(id > 0)) return { quotes: blank, note: 'Condition prices need a TCGPlayer product.' }
   let failures = 0
   const quotes = await Promise.all(CONDITIONS.map(async (c, index) => {
-    const row = await lowestListing(id, c.raw, language)
+    const row = await lowestListing(id, c.raw, language, printing)
     if (row === null) { failures += 1; return blank[index] }
     return { ...blank[index], price: row.price, shipping: row.shipping }
   }))

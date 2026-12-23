@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, Camera, Crop, ClipboardPaste, Download, ExternalLink, ImagePlus, KeyRound, Layers, Plus, Printer, RotateCcw, ScanLine, Search, ShoppingBag, Smartphone, Sparkles, Trash2, Video } from 'lucide-react'
 import { bridge } from '../engine/bridge'
 import { cardSubtitle, conditionShort, priceMap, VariantName } from '../engine/models'
-import { chosenCard, claude, readCondition, readIsJapanese, readSlab, readVariantKey, ScanCard, scanPrice, scans, statusBusy, statusLabel } from '../engine/photoid'
+import { Edition } from '../engine/editions'
+import { chosenCard, claude, readCondition, readIsJapanese, readSlab, ScanCard, scanEdition, scanPrice, scanVariant, scans, statusBusy, statusLabel } from '../engine/photoid'
 import { session } from '../engine/session'
 import { Money, settings } from '../engine/settings'
 import { sound } from '../engine/sound'
@@ -53,6 +54,7 @@ export function PhotoID() {
   const card = scans.selectedCard
   const total = scans.allCards.reduce((s, c) => s + (scanPrice(c) ?? 0), 0)
 
+  const matched = scans.allCards.filter((c) => chosenCard(c))
   return (
     <div
       className="screen"
@@ -125,6 +127,12 @@ export function PhotoID() {
               <span className="small muted">Drop more photos here</span>
             </div>
             {scans.allCards.length > 0 && <div className="row spread small" style={{ padding: '0 8px 8px' }}><span className="faint">{scans.allCards.length} cards</span><span className="num gold" style={{ fontWeight: 700 }}>{Money.usd(total)}</span></div>}
+            {matched.length > 0 && (
+              <div className="row spread small" style={{ padding: '0 8px 10px', gap: 6 }}>
+                <span className="faint">All cards</span>
+                <EditionButtons value={matched.every((c) => scanEdition(c) === '1st') ? '1st' : matched.every((c) => scanEdition(c) === 'unlimited') ? 'unlimited' : undefined} onPick={(e) => scans.setEdition(matched.map((c) => c.id), e)} />
+              </div>
+            )}
             {scans.photos.filter((p) => !isPairedBack(p)).map((p) => (
               <div key={p.id}>
                 <button className={`photo-row no-drag ${scans.selection && 'photo' in scans.selection && scans.selection.photo === p.id ? 'on' : ''}`} onClick={() => { sound.play('select'); scans.select({ photo: p.id }) }}>
@@ -148,7 +156,7 @@ export function PhotoID() {
                       <CardThumb src={chosen?.images?.small ?? c.crop} width={26} />
                       <div className="grow">
                         <div className="small ellipsis" style={{ fontWeight: 600 }}>{chosen?.name ?? c.read.name}</div>
-                        <div className="tiny faint ellipsis">{c.matching ? 'Matching…' : chosen ? `${chosen.set.name}` : 'No match yet'}</div>
+                        <div className="tiny faint ellipsis">{scanEdition(c) === '1st' && <span className="gold" style={{ fontWeight: 700 }}>1st Ed · </span>}{c.matching ? 'Matching…' : chosen ? `${chosen.set.name}` : 'No match yet'}</div>
                       </div>
                       <span style={{ width: 6, height: 6, borderRadius: 3, background: confidenceColor(c.read.confidence), flex: 'none' }} title={`Confidence: ${c.read.confidence ?? 'unknown'}`} />
                       {price !== undefined && <span className="num tiny" style={{ fontWeight: 700 }}>{Money.usd(price)}</span>}
@@ -167,6 +175,16 @@ export function PhotoID() {
       {camera && <CameraSheet onClose={() => setCamera(false)} />}
       {scanning && <ScannerSheet onClose={() => setScanning(false)} />}
       {cropping && <CropSheet photoID={scans.selection && 'photo' in scans.selection ? scans.selection.photo : undefined} onClose={() => setCropping(false)} />}
+    </div>
+  )
+}
+
+function EditionButtons({ value, onPick }: { value?: Edition; onPick: (edition: Edition) => void }) {
+  return (
+    <div className="pills no-drag">
+      {([['unlimited', 'Not 1st Ed'], ['1st', '1st Edition']] as [Edition, string][]).map(([id, title]) => (
+        <button key={id} className="pill" style={value === id ? { background: 'var(--gold)', color: 'var(--ink)' } : undefined} onClick={() => onPick(id)}>{title}</button>
+      ))}
     </div>
   )
 }
@@ -219,8 +237,8 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
   const read = card.read
   const slab = readSlab(read)
   const condition = readCondition(read)
-  const wanted = readVariantKey(read)
-  const variant = chosen ? (wanted && priceMap(chosen)[wanted] ? wanted : VariantName.defaultFor(chosen)) : undefined
+  const variant = scanVariant(card)
+  const edition = scanEdition(card)
   const price = scanPrice(card)
   return (
     <div className="row top" style={{ gap: 20 }}>
@@ -237,6 +255,15 @@ function ScanCardDetail({ card }: { card: ScanCard }) {
           <div className="small muted">{chosen ? cardSubtitle(chosen) : 'Not matched yet'}</div>
           {price !== undefined && <div className="num gold" style={{ fontSize: 22, fontWeight: 700, marginTop: 6 }}>{Money.usd(price)}</div>}
         </div>
+        {chosen && (
+          <div className="col" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 8 }}>
+              <EditionButtons value={edition} onPick={(e) => scans.setEdition([card.id], e)} />
+              {card.pricing ? <span className="row small faint" style={{ gap: 6 }}><Spinner size={12} /> Getting its price…</span> : <span className="small faint">{VariantName.display(variant!)}</span>}
+            </div>
+            {edition === '1st' && !card.pricing && price === undefined && <div className="caption">No 1st Edition price was found on TCGplayer. Type one in the bundle or on the eBay list, and check the match is the right set.</div>}
+          </div>
+        )}
         {chosen && (
           <div className="row wrap">
             <button className="btn gold" onClick={() => { session.beginAdd(chosen, variant, slab === 'Raw' ? condition : 'Near Mint', slab, { key: scans.keyOf(card), photoPaths: card.photoPaths }); scans.mark(card.id, 'add') }}><Plus size={14} /> {card.actions.has('add') ? 'Add again' : 'Add to collection'}</button>
@@ -301,8 +328,7 @@ function addAllToBundle(cards: ScanCard[]) {
   for (const c of cards) {
     const chosen = chosenCard(c)
     if (!chosen || c.actions.has('bundle')) continue
-    const variant = readVariantKey(c.read)
-    session.addToBundle(chosen, variant && priceMap(chosen)[variant] ? variant : undefined, undefined, { condition: readSlab(c.read) === 'Raw' && readCondition(c.read) !== 'Near Mint' ? readCondition(c.read) : undefined, grade: readSlab(c.read) === 'Raw' ? undefined : readSlab(c.read), photoPaths: c.photoPaths, scanKey: scans.keyOf(c) })
+    session.addToBundle(chosen, scanVariant(c), undefined, { condition: readSlab(c.read) === 'Raw' && readCondition(c.read) !== 'Near Mint' ? readCondition(c.read) : undefined, grade: readSlab(c.read) === 'Raw' ? undefined : readSlab(c.read), photoPaths: c.photoPaths, scanKey: scans.keyOf(c) })
     scans.mark(c.id, 'bundle')
     added++
   }
@@ -319,14 +345,13 @@ function BulkActions({ cards }: { cards: ScanCard[] }) {
       <button className="btn small" onClick={() => setLabel(true)}><Printer size={13} /> Price labels</button>
       <button className="btn small" onClick={() => {
         for (const { c, card } of chosen) {
-          const variant = readVariantKey(c.read)
-          listings.addCard(card!, { variant, condition: readSlab(c.read) === 'Raw' ? readCondition(c.read) : undefined, photoPaths: c.photoPaths, scanKey: scans.keyOf(c) })
+          listings.addCard(card!, { variant: scanVariant(c), condition: readSlab(c.read) === 'Raw' ? readCondition(c.read) : undefined, photoPaths: c.photoPaths, scanKey: scans.keyOf(c) })
           scans.mark(c.id, 'ebay')
         }
         sound.play('coin')
         session.showBanner(`Added ${chosen.length} ${chosen.length === 1 ? 'card' : 'cards'} to the eBay list.`, false, 'coin')
       }}><ShoppingBag size={13} /> List all on eBay</button>
-      {label && <PriceLabelSheet items={chosen.map(({ c, card }) => ({ title: `${card!.name} · ${card!.set.name}`, fields: cardFields(card!, readVariantKey(c.read)) }))} onClose={() => setLabel(false)} />}
+      {label && <PriceLabelSheet items={chosen.map(({ c, card }) => ({ title: `${card!.name} · ${card!.set.name}`, fields: cardFields(card!, scanVariant(c)) }))} onClose={() => setLabel(false)} />}
     </>
   )
 }
