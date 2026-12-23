@@ -4,6 +4,7 @@ import { allocate, percentOf, Share } from '../engine/math'
 import { cardSubtitle, conditionPrice, priceMap, resolveCondition, resolveGrade, SLAB_GRADES, SlabGrade, VariantName, CardCondition, NEAR_MINT, storedCondition } from '../engine/models'
 import { BundleLine, publishedMarket, session, TradeLine, TradeOffer } from '../engine/session'
 import { cardFields, labels, lotFields } from '../engine/labelstore'
+import { ChangeLineCard } from './ChangeCard'
 import { linkScan } from '../engine/listings'
 import { Money, settings } from '../engine/settings'
 import { sound } from '../engine/sound'
@@ -77,7 +78,7 @@ export function TradeColumn() {
   const outgoingTotal = session.tradeOffers.reduce((s, o) => { const m = offerBasis(o); return m === undefined ? s : s + m * o.quantity }, 0)
 
   const save = () => {
-    let destination = collectionID
+    let destination = library.defaultCollectionID(collectionID) // it may have been deleted since
     if (newName.trim()) destination = library.createCollection(newName) ?? destination
     const lines = session.tradeLines.map((line) => ({ card: line.card, variant: line.variant, quantity: line.quantity, unitCost: percentOf(basis(line)!, percent), condition: line.condition, market: playedMarket(line) }))
     const outgoing = session.tradeOffers.map((o) => ({ id: o.id, quantity: o.quantity, unitPrice: offerBasis(o)! }))
@@ -171,6 +172,7 @@ export function TradeColumn() {
 // MARK: Bundle
 
 export function BundleColumn() {
+  const [changing, setChanging] = useState<BundleLine>()
   const [printAfter, setPrintAfter] = useState(localStorage.getItem('Emeralda.bundlePrintAfter') === '1')
   useStores(library, session, settings)
   const [collectionID, setCollectionID] = useState(() => library.defaultCollectionID(session.collectionFilter))
@@ -197,7 +199,7 @@ export function BundleColumn() {
 
   const save = () => {
     if (!allocation) return
-    let destination = collectionID
+    let destination = library.defaultCollectionID(collectionID) // it may have been deleted since
     if (newName.trim()) destination = library.createCollection(newName) ?? destination
     const lines = session.bundleLines.map((line) => {
       const share = allocation.find((a) => a.id === line.id)!
@@ -255,7 +257,10 @@ export function BundleColumn() {
               <div className="row top">
                 <CardThumb src={line.card.images?.small} width={36} grade={line.grade} />
                 <div className="grow"><div style={{ fontWeight: 600 }} className="clamp2">{line.card.name}</div><div className="tiny faint clamp2">{cardSubtitle(line.card)}</div></div>
-                <button className="link" onClick={() => session.update((s) => { s.bundleLines = s.bundleLines.filter((l) => l.id !== line.id) })}>Remove</button>
+                <div className="col" style={{ gap: 4, alignItems: 'flex-end', flex: 'none' }}>
+                  <button className="link gold" title="Wrong card? Pick the right one" onClick={() => setChanging(line)}>Change card</button>
+                  <button className="link" onClick={() => session.update((s) => { s.bundleLines = s.bundleLines.filter((l) => l.id !== line.id) })}>Remove</button>
+                </div>
               </div>
               {choices.length > 1 && <Select value={line.variant} onChange={(v) => session.updateBundleLine(line.id, (l) => ({ ...l, variant: v, estimate: !graded && (priceMap(l.card)[v]?.market ?? 0) > 0 ? undefined : l.estimate }))} options={choices.map((k) => ({ id: k, title: printingLabel(k, line.card) }))} />}
               <div className="row spread">
@@ -275,6 +280,7 @@ export function BundleColumn() {
           )
         })}
         <Destination collectionID={collectionID} setCollectionID={setCollectionID} newName={newName} setNewName={setNewName} acquiredAt={acquiredAt} setAcquiredAt={setAcquiredAt} />
+        {changing && <ChangeLineCard line={changing} onClose={() => setChanging(undefined)} />}
         {library.activeShow && <div className="small gold">This buy is logged on {library.activeShow.name}.</div>}
       </div>
       <div className="row spread" style={{ padding: 16, borderTop: '1px solid var(--line)' }}>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, Info, LineChart, Plus, Layers, Printer, RefreshCw, ShoppingBag } from 'lucide-react'
+import { ExternalLink, Info, LineChart, Plus, Layers, Printer, RefreshCw, ShoppingBag, Replace } from 'lucide-react'
+import { ChangeLotCard } from './ChangeCard'
 import { lotFields, lotSKU } from '../engine/labelstore'
 import { listings } from '../engine/listings'
 import { PriceLabelSheet } from './Labels'
@@ -47,6 +48,7 @@ function LotInspector({ lotID }: { lotID: string }) {
   const [addCost, setAddCost] = useState(lot.averageCost)
   const [priceMessage, setPriceMessage] = useState<string>()
   const [label, setLabel] = useState(false)
+  const [changing, setChanging] = useState(false)
   const notesTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEscape(() => session.set('selectedLotID', undefined))
 
@@ -129,10 +131,12 @@ function LotInspector({ lotID }: { lotID: string }) {
       <div className="row wrap">
         <button className="btn gold no-drag" onClick={() => session.set('sellLotID', lot.id)}>Mark sold</button>
         <button className="btn no-drag" onClick={() => session.set('removeLotID', lot.id)}>Remove without selling</button>
+        <button className="btn no-drag" title="Wrong card? Pick the right one. The SKU stays the same." onClick={() => setChanging(true)}><Replace size={13} /> Change card</button>
         <button className="btn no-drag" onClick={() => setLabel(true)} title={`SKU ${lotSKU(lot)}`}><Printer size={13} /> Label (price / SKU)</button>
         <button className="btn no-drag" onClick={() => { listings.addLot(lot, session.price(lot)); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}><ShoppingBag size={13} /> List on eBay</button>
         {!graded && <button className="btn no-drag" disabled={session.isRefreshing} onClick={() => session.refreshCard(lot.cardID)}><RefreshCw size={13} /> Refresh this price</button>}
       </div>
+      {changing && <ChangeLotCard lot={lot} onClose={() => setChanging(false)} />}
       {label && <PriceLabelSheet allowSku items={[{ title: `${lot.name} · ${lot.setName}`, fields: lotFields(lot, session.price(lot)), copies: lot.quantity }]} onClose={() => setLabel(false)} />}
 
       {!graded && (

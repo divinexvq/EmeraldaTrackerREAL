@@ -791,6 +791,11 @@ class ScanStore extends Observable {
     if (!scan) return
     const candidates = scan.candidates.some((c) => c.id === card.id) ? scan.candidates : [card, ...scan.candidates]
     this.patchCard(cardID, { candidates, chosenID: card.id })
+    // Already in the open bundle: correct it there too.
+    const key = this.keyOf(scan)
+    for (const line of session.bundleLines) if (line.scanKey === key && line.card.id !== card.id) {
+      session.updateBundleLine(line.id, (l) => ({ ...l, card, variant: priceMap(card)[l.variant] ? l.variant : VariantName.defaultFor(card), estimate: l.grade ? l.estimate : undefined }))
+    }
     sound.play('select')
   }
 

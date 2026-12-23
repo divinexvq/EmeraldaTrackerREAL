@@ -167,6 +167,16 @@ class ListingStore extends Observable {
     if (changed) this.save()
   }
 
+  /** The lot turned out to be a different card: correct its listing too. Photos, condition and SKU stay. */
+  changeCard(lot: Lot, quote: TCGPrice | undefined) {
+    for (const d of this.drafts) if (d.lotID === lot.id) this.update(d.id, {
+      cardID: lot.cardID, name: lot.name, set: lot.setName,
+      number: lot.printedTotal && !lot.number.includes('/') ? `${lot.number}/${lot.printedTotal}` : lot.number,
+      rarity: lot.rarity, year: '', japanese: isJapaneseProduct(lot.cardID, lot.setName), variant: lot.variant,
+      price: audListPrice(lot.listPrice, PortfolioMath.unitMarket(lot, quote)), image: lot.imageSmall
+    })
+  }
+
   update(id: string, change: Partial<ListingDraft>) {
     this.drafts = this.drafts.map((d) => (d.id === id ? { ...d, ...change } : d))
     this.save()

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeftRight, CheckCircle2, Circle, FolderPlus, MoreHorizontal, Plus, Search } from 'lucide-react'
+import { ArrowLeftRight, CheckCircle2, Circle, FolderPlus, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { priceHistory, sparkline, traceable } from '../engine/history'
 import { conditionLabel, library } from '../engine/library'
 import { ListPrice, PortfolioMath } from '../engine/math'
@@ -8,7 +8,8 @@ import { session } from '../engine/session'
 import { Money, settings } from '../engine/settings'
 import { sound } from '../engine/sound'
 import { plural } from '../engine/util'
-import { CardThumb, EmptyState, GainText, Menu, Modal, Sparkline, Stepper, useStores } from './common'
+import { CardThumb, EmptyState, GainText, Menu, Modal, Select, Sparkline, Stepper, useStores } from './common'
+import { ChangeLotCard } from './ChangeCard'
 import { SellBundleSheet } from './Sheets'
 import { PriceLabelSheet } from './Labels'
 import { lotFields, lotSKU } from '../engine/labelstore'
@@ -21,8 +22,9 @@ export function Inventory() {
   const [sellingBundle, setSellingBundle] = useState(false)
   const [labelLots, setLabelLots] = useState<Lot[] | null>(null)
   const [removingChosen, setRemovingChosen] = useState(false)
-  const [dialog, setDialog] = useState<'create' | 'rename' | 'delete' | null>(null)
-  const [name, setName] = useState('')
+  const [managing, setManaging] = useState(false)
+  const [moving, setMoving] = useState<string[] | null>(null)
+  const [changing, setChanging] = useState<Lot | null>(null)
   const [width, setWidth] = useState(1200)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -65,7 +67,6 @@ export function Inventory() {
   const units = rows.reduce((s, l) => s + l.quantity, 0)
   const visible = new Set(rows.map((r) => r.id))
   const allSelected = visible.size > 0 && [...visible].every((id) => chosen.has(id))
-  const selected = library.collections.find((c) => c.id === session.collectionFilter)
 
   const subtitle = (lot: Lot) => {
     const parts = [lot.setName, lotNumberLabel(lot), VariantName.display(lot.variant)]
@@ -100,6 +101,7 @@ export function Inventory() {
                   sound.play('coin')
                   session.showBanner(`Added ${lots.length} ${plural(lots.length, 'card', 'cards')} to the eBay list.`, false, 'coin')
                 }}>List on eBay</button>
+                <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setMoving([...chosen])}>Move to…</button>
                 <button className="btn small danger no-drag" disabled={!chosen.size} onClick={() => setRemovingChosen(true)}>Remove</button>
                 <button className="btn small gold no-drag" disabled={chosen.size < 2} onClick={() => setSellingBundle(true)}>Sell as bundle</button>
               </>
@@ -127,18 +129,10 @@ export function Inventory() {
           <span title="Listing prices start this far above the market price, in the currency you are viewing. At $5 and under they step up to $1, $1.50, $2.50, $3.50, $4.50, or $5. Up to $50 they round to the nearest dollar. Over $50 they round to the nearest $5. A price you type on a card replaces it.">
             <Stepper value={settings.listMarkup} min={0} max={100} step={5} onChange={(v) => settings.setPercent('listMarkup', v)} label={<span className="small" style={{ fontWeight: 600 }}>List +{Math.round(settings.listMarkup)}%</span>} />
           </span>
-          <Menu trigger={<FolderPlus size={15} />} title="Collections">
-            {(close) => (
-              <>
-                <button onClick={() => { close(); setName(''); setDialog('create') }}>New collection…</button>
-                {selected && <button onClick={() => { close(); setName(selected.name); setDialog('rename') }}>Rename {selected.name}…</button>}
-                {selected && library.collections.length > 1 && <button className="danger" onClick={() => { close(); setDialog('delete') }}>Delete {selected.name}</button>}
-              </>
-            )}
-          </Menu>
+          <button className="btn no-drag" onClick={() => { sound.play('tap'); setManaging(true) }}><FolderPlus size={14} /> Collections</button>
         </div>
         {session.tradeOpen && <div className="caption">Click a card to give it in this trade. Click it again to take it off. Switch to Research and choose Take this for the cards you are receiving.</div>}
-        {selecting && !session.tradeOpen && <div className="caption">Select the cards in the bundle. Each card’s sale price is its share of the TCGPlayer market value, multiplied by what you sold the bundle for.</div>}
+        {selecting && !session.tradeOpen && <div className="caption">Select cards to label, list, move or remove. Sell as bundle: each card’s sale price is its share of the TCGPlayer market value, multiplied by what you sold the bundle for.</div>}
       </div>
 
       {!library.lots.length ? (
@@ -201,6 +195,9 @@ export function Inventory() {
                         {(close) => (
                           <>
                             <button onClick={() => { close(); session.set('sellLotID', lot.id) }}>Sell…</button>
+                            <button onClick={() => { close(); setChanging(lot) }}>Change card…</button>
+                            <button onClick={() => { close(); setMoving([lot.id]) }}>Move to collection…</button>
+                            {library.bundleMates(lot.id).length > 1 && <button onClick={() => { close(); setSelecting(true); setChosen(new Set(library.bundleMates(lot.id).map((l) => l.id))) }}>Select its whole bundle ({library.bundleMates(lot.id).length})</button>}
                             <button onClick={() => { close(); setLabelLots([lot]) }}>Print label (price / SKU)…</button>
                             <button onClick={() => { close(); listings.addLot(lot, session.price(lot)); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}>List on eBay</button>
                             <button className="danger" onClick={() => { close(); session.set('removeLotID', lot.id) }}>Remove without selling</button>
@@ -216,42 +213,14 @@ export function Inventory() {
         </>
       )}
 
-      {(dialog === 'create' || dialog === 'rename') && (
-        <Modal onClose={() => setDialog(null)}>
-          <h2>{dialog === 'create' ? 'New collection' : 'Rename collection'}</h2>
-          {dialog === 'rename' && <div className="caption">Lots in this collection keep their place.</div>}
-          <div className="field"><input autoFocus placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (document.getElementById('collection-ok') as HTMLButtonElement)?.click()} /></div>
-          <div className="row spread">
-            <button className="btn" onClick={() => setDialog(null)}>Cancel</button>
-            <button id="collection-ok" className="btn gold" disabled={!name.trim()} onClick={() => {
-              if (dialog === 'create') {
-                const id = library.createCollection(name)
-                if (id) session.set('collectionFilter', id)
-              } else if (selected) library.renameCollection(selected.id, name)
-              sound.play('success')
-              setDialog(null)
-            }}>{dialog === 'create' ? 'Create' : 'Rename'}</button>
-          </div>
-        </Modal>
-      )}
-      {dialog === 'delete' && selected && (
-        <Modal onClose={() => setDialog(null)}>
-          <h2>Delete {selected.name}?</h2>
-          <div className="caption">Cards in this collection are removed from inventory. This is not a sale. Sales history stays as it is.</div>
-          <div className="row spread">
-            <button className="btn" onClick={() => setDialog(null)}>Cancel</button>
-            <button className="btn danger" onClick={() => {
-              library.deleteCollection(selected.id)
-              session.update((s) => {
-                s.collectionFilter = 'all'
-                if (s.selectedLotID && !library.lots.some((l) => l.id === s.selectedLotID)) s.selectedLotID = undefined
-              })
-              setChosen(new Set([...chosen].filter((id) => library.lots.some((l) => l.id === id))))
-              setDialog(null)
-            }}>Delete collection</button>
-          </div>
-        </Modal>
-      )}
+      {managing && <CollectionsSheet onClose={() => {
+        setManaging(false)
+        // Whatever was deleted can't stay selected.
+        const left = new Set(library.lots.map((l) => l.id))
+        setChosen(new Set([...chosen].filter((id) => left.has(id))))
+      }} />}
+      {moving && <MoveSheet lotIDs={moving} onClose={() => setMoving(null)} onDone={() => { setMoving(null); setChosen(new Set()); setSelecting(false) }} />}
+      {changing && <ChangeLotCard lot={changing} onClose={() => setChanging(null)} />}
       {removingChosen && (() => {
         const lots = library.lots.filter((l) => chosen.has(l.id))
         const units = lots.reduce((n, l) => n + l.quantity, 0)
@@ -275,5 +244,112 @@ export function Inventory() {
       {labelLots && <PriceLabelSheet allowSku items={labelLots.map((l) => ({ title: `${l.name} · ${l.setName}`, fields: lotFields(l, session.price(l)), copies: 1 }))} onClose={() => setLabelLots(null)} />}
       {sellingBundle && <SellBundleSheet lotIDs={[...chosen]} onClose={() => setSellingBundle(false)} onDone={() => { setChosen(new Set()); setSelecting(false); setSellingBundle(false) }} />}
     </div>
+  )
+}
+
+/** Moves cards to another collection, or a new one. */
+function MoveSheet({ lotIDs, onClose, onDone }: { lotIDs: string[]; onClose: () => void; onDone: () => void }) {
+  useStores(library)
+  const lots = library.lots.filter((l) => lotIDs.includes(l.id))
+  const units = lots.reduce((n, l) => n + l.quantity, 0)
+  const from = new Set(lots.map((l) => l.collectionID))
+  // Somewhere they aren't all in already.
+  const places = library.collections.filter((c) => from.size > 1 || !from.has(c.id))
+  const [target, setTarget] = useState(places[0]?.id ?? '')
+  const [name, setName] = useState('')
+  const move = () => {
+    const id = name.trim() ? library.createCollection(name) : target
+    const message = id ? library.moveLots(lotIDs, id) : undefined
+    if (!message) return
+    sound.play('success')
+    session.showBanner(message, false, 'success')
+    onDone()
+  }
+  return (
+    <Modal onClose={onClose}>
+      <h2>Move {units} {plural(units, 'card', 'cards')}</h2>
+      <div className="caption">Now in {[...from].map((id) => library.collectionName(id)).join(', ')}. Only the collection changes: SKUs, costs, photos and prices stay. Past sales keep the collection they were sold from.</div>
+      {places.length > 0 && <div className="form-row"><label>Move to</label><Select value={target} onChange={setTarget} options={places.map((c) => ({ id: c.id, title: c.name }))} /></div>}
+      <div className="field"><input autoFocus={!places.length} placeholder={places.length ? 'Or type a new collection' : 'New collection'} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && move()} /></div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn gold" disabled={!name.trim() && !target} onClick={move}>Move</button>
+      </div>
+    </Modal>
+  )
+}
+
+/** Make, rename and delete collections. */
+function CollectionsSheet({ onClose }: { onClose: () => void }) {
+  useStores(library, session)
+  const [name, setName] = useState('')
+  const [renaming, setRenaming] = useState<{ id: string; name: string }>()
+  const [deleting, setDeleting] = useState<string>()
+  const [target, setTarget] = useState('')
+  const count = (id: string) => library.lots.filter((l) => l.collectionID === id).reduce((n, l) => n + l.quantity, 0)
+  const create = () => { if (library.createCollection(name)) { setName(''); sound.play('success') } }
+  const rename = () => { if (renaming?.name.trim()) { library.renameCollection(renaming.id, renaming.name); setRenaming(undefined); sound.play('success') } }
+  const doomed = library.collections.find((c) => c.id === deleting)
+
+  if (doomed) {
+    const cards = count(doomed.id)
+    const finish = (moveTo?: string) => {
+      library.deleteCollection(doomed.id, moveTo)
+      session.update((s) => {
+        if (s.collectionFilter === doomed.id) s.collectionFilter = 'all'
+        if (s.selectedLotID && !library.lots.some((l) => l.id === s.selectedLotID)) s.selectedLotID = undefined
+      })
+      sound.play('whoosh')
+      setDeleting(undefined)
+    }
+    return (
+      <Modal onClose={() => setDeleting(undefined)}>
+        <h2>Delete {doomed.name}?</h2>
+        {cards ? (
+          <>
+            <div className="caption">It has {cards} {plural(cards, 'card', 'cards')} in it. Move them to another collection, or remove them from inventory as well. Removing is not a sale and can’t be undone.</div>
+            <div className="form-row"><label>Move the cards to</label><Select value={target} onChange={setTarget} options={library.collections.filter((c) => c.id !== doomed.id).map((c) => ({ id: c.id, title: c.name }))} /></div>
+          </>
+        ) : <div className="caption">It’s empty, so no cards are affected.</div>}
+        <div className="row spread wrap">
+          <button className="btn" onClick={() => setDeleting(undefined)}>Cancel</button>
+          <div className="row">
+            {cards > 0 && <button className="btn danger" onClick={() => finish()}>Remove the {cards} {plural(cards, 'card', 'cards')} too</button>}
+            <button className="btn gold" onClick={() => finish(target)}>{cards ? 'Move cards and delete' : 'Delete collection'}</button>
+          </div>
+        </div>
+      </Modal>
+    )
+  }
+
+  return (
+    <Modal onClose={onClose}>
+      <h2>Collections</h2>
+      <div className="col" style={{ gap: 6, maxHeight: '50vh', overflow: 'auto' }}>
+        {library.collections.map((c) => (
+          <div key={c.id} className="row spread" style={{ gap: 8, minHeight: 34 }}>
+            {renaming?.id === c.id ? (
+              <>
+                <div className="field grow"><input autoFocus value={renaming.name} onChange={(e) => setRenaming({ id: c.id, name: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && rename()} /></div>
+                <button className="btn small" onClick={() => setRenaming(undefined)}>Cancel</button>
+                <button className="btn small gold" disabled={!renaming.name.trim()} onClick={rename}>Save</button>
+              </>
+            ) : (
+              <>
+                <span className="ellipsis grow" style={{ fontWeight: 600 }}>{c.name}</span>
+                <span className="small faint num">{count(c.id)} {plural(count(c.id), 'card', 'cards')}</span>
+                <button className="icon-btn" title={`Rename ${c.name}`} onClick={() => setRenaming({ id: c.id, name: c.name })}><Pencil size={13} /></button>
+                <button className="icon-btn" disabled={library.collections.length < 2} title={library.collections.length < 2 ? 'You need at least one collection' : `Delete ${c.name}`} onClick={() => { setTarget(library.collections.find((o) => o.id !== c.id)!.id); setDeleting(c.id) }}><Trash2 size={13} /></button>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="row">
+        <div className="field grow"><input placeholder="New collection" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && create()} /></div>
+        <button className="btn gold" disabled={!name.trim()} onClick={create}><Plus size={14} /> Create</button>
+      </div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Done</button></div>
+    </Modal>
   )
 }

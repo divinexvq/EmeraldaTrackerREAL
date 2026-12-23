@@ -200,9 +200,13 @@ export class Library extends Observable {
     this.save()
   }
 
-  deleteCollection(id: string) {
+  /** Removes a collection. Its cards move to `moveTo`; only without one are they taken out of inventory. */
+  deleteCollection(id: string, moveTo?: string) {
     if (this.collections.length <= 1 || !this.collections.some((c) => c.id === id)) return
-    this.lots = this.lots.filter((lot) => lot.collectionID !== id)
+    if (moveTo !== undefined) {
+      if (moveTo === id || !this.collections.some((c) => c.id === moveTo)) return
+      this.lots = this.lots.map((lot) => (lot.collectionID === id ? { ...lot, collectionID: moveTo } : lot))
+    } else this.lots = this.lots.filter((lot) => lot.collectionID !== id)
     this.collections = this.collections.filter((c) => c.id !== id)
     this.recordSnapshot()
     this.save()
@@ -489,6 +493,62 @@ export class Library extends Observable {
   }
 
   // MARK: Editing a lot
+
+  moveLots(ids: string[], collectionID: string): string | undefined {
+    const wanted = new Set(ids)
+    if (!this.collections.some((c) => c.id === collectionID)) return undefined
+    const moving = this.lots.filter((l) => wanted.has(l.id) && l.collectionID !== collectionID)
+    if (!moving.length) return undefined
+    this.lots = this.lots.map((l) => (wanted.has(l.id) && l.collectionID !== collectionID ? { ...l, collectionID } : l))
+    this.save()
+    const copies = moving.reduce((n, l) => n + l.quantity, 0)
+    return `Moved ${copies} ${plural(copies, 'card', 'cards')} to ${this.collectionName(collectionID)}`
+  }
+
+  /** The lots saved together with this one from the same bundle. */
+  bundleMates(id: string): Lot[] {
+    const lot = this.lots.find((l) => l.id === id)
+    if (!lot) return []
+    return this.lots.filter((l) => l.id === id || (lot.notes === 'Bundle' && l.notes === 'Bundle' && l.acquiredAt === lot.acquiredAt && l.collectionID === lot.collectionID))
+  }
+
+  /** Corrects which card a lot is. The lot stays the same one: its SKU, photos, cost, quantity, condition, date and notes are kept. */
+  changeCard(id: string, card: RemoteCard, variant: string): string | undefined {
+    const index = this.lots.findIndex((l) => l.id === id)
+    if (index < 0) return undefined
+    const lot = this.lots[index]
+    if (lot.cardID === card.id && lot.variant === variant) return undefined
+    const graded = resolveGrade(lot.grade) !== 'Raw'
+    const plain = !graded && resolveCondition(lot.condition) === NEAR_MINT
+    const quote = plain ? priceMap(card)[variant] : undefined
+    const kept = graded ? lot.marketPrice : Library.keptRawMarket(quote, resolveCondition(lot.condition))
+    this.replaceLot(index, clean({
+      ...lot,
+      cardID: card.id,
+      name: card.name,
+      setName: card.set.name,
+      setID: card.set.id,
+      number: card.number ?? '',
+      printedTotal: card.set.printedTotal,
+      rarity: card.rarity ?? '',
+      imageSmall: card.images?.small ?? '',
+      imageLarge: card.images?.large ?? card.images?.small ?? '',
+      variant,
+      // Prices belonged to the wrong card. A slab's price is typed by hand, so that one stays until it's changed.
+      marketPrice: kept,
+      lowPrice: quote?.low,
+      midPrice: quote?.mid,
+      highPrice: quote?.high,
+      priceUpdatedAt: graded ? lot.priceUpdatedAt : kept === undefined ? undefined : isoDate(),
+      cardmarketTrend: undefined,
+      priceOverride: graded ? lot.priceOverride : undefined,
+      listPrice: undefined,
+      tcgplayerURL: card.tcgplayer?.url
+    }))
+    this.recordSnapshot()
+    this.save()
+    return `Changed to ${card.name}. The SKU is the same.`
+  }
 
   move(id: string, collectionID: string) {
     const index = this.lots.findIndex((l) => l.id === id)

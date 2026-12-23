@@ -352,4 +352,6 @@ button { cursor: pointer; }
 .candidate { flex: none; width: 84px; border: 1.5px solid transparent; border-radius: 8px; padding: 3px; background: none; text-align: left; }
 .candidate.on { border-color: var(--gold); background: var(--gold-dim); }
 .candidate img { width: 100%; aspect-ratio: 0.716; object-fit: cover; border-radius: 5px; display: block; }
+.change-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; max-height: 46vh; overflow-y: auto; }
+.change-grid .candidate { min-width: 0; color: inherit; }
 .qr { background: #fff; border-radius: 14px; padding: 10px; width: 220px; height: 220px; }

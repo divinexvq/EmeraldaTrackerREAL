@@ -129,6 +129,39 @@ describe('library rules', () => {
     expect(lib.collections).toEqual([mac])
   })
 
+  it('corrects which card a lot is without touching the lot itself', async () => {
+    const { lotSKU } = await import('../src/engine/labelstore')
+    const lib = await freshLibrary()
+    lib.addLot({ card: card(), variant: 'holofoil', quantity: 2, unitCost: 300, collectionID: lib.collections[0].id, acquiredAt: isoDate(), notes: 'x' })
+    const id = lib.lots[0].id
+    lib.setListPrice(id, 999)
+    lib.setPhotos(id, ['https://a/b.jpg'])
+    const before = lib.lots[0]
+    expect(lib.changeCard(id, card({ productId: 77, productName: 'Umbreon VMAX', marketPrice: 500 }), 'holofoil')).toContain('Umbreon VMAX')
+    const after = lib.lots[0]
+    expect(lotSKU(after)).toBe(lotSKU(before))
+    expect(after).toMatchObject({ id, cardID: '77', name: 'Umbreon VMAX', marketPrice: 500, quantity: 2, averageCost: 300, notes: 'x', photos: ['https://a/b.jpg'], acquiredAt: before.acquiredAt })
+    expect(after.listPrice).toBeUndefined()
+  })
+
+  it('moves a bundle to another collection and deletes collections without losing cards', async () => {
+    const lib = await freshLibrary()
+    const main = lib.collections[0].id
+    const ars = lib.createCollection('ARS')!
+    const line = { card: card(), variant: 'holofoil', quantity: 1, unitCost: 10 }
+    lib.addLot({ card: card(), variant: 'holofoil', quantity: 1, unitCost: 1, collectionID: ars, acquiredAt: isoDate(), notes: '' })
+    lib.addBundle([line, line], ars, '2026-12-20T01:02:03Z')
+    const mates = lib.bundleMates(lib.lots[1].id)
+    expect(mates).toHaveLength(2)
+    expect(lib.moveLots(mates.map((l) => l.id), main)).toBe('Moved 2 cards to Main')
+    expect(lib.lots.map((l) => l.collectionID)).toEqual([ars, main, main])
+    lib.deleteCollection(ars, main)
+    expect(lib.collections).toHaveLength(1)
+    expect(lib.lots).toHaveLength(3)
+    lib.deleteCollection(main)
+    expect(lib.lots).toHaveLength(3)
+  })
+
   it('reads a library.json written by the Mac app', async () => {
     const lib = await freshLibrary()
     const mac = JSON.stringify({
