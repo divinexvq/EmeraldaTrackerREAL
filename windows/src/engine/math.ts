@@ -235,6 +235,24 @@ export function allocate(lines: Share[], paid: number): ShareResult[] | undefine
   })
 }
 
+/** A bundle's costs. Cards with a price typed for them keep it; the others share the rest by market.
+ *  `total` is a typed bundle price; without one the others cost `percent` of their market. */
+export function bundleCosts(lines: { id: string; quantity: number; marketEach?: number; paidEach?: number }[], percent: number, total?: number): { paid: number; shares?: ShareResult[]; problem?: string } {
+  const cents = (v: number) => Math.round(v * 100) / 100
+  const set = lines.filter((l) => l.paidEach !== undefined)
+  const rest = lines.filter((l) => l.paidEach === undefined)
+  const setTotal = cents(set.reduce((s, l) => s + l.paidEach! * l.quantity, 0))
+  const restMarket = rest.reduce((s, l) => s + (l.marketEach ?? 0) * l.quantity, 0)
+  const restPaid = !rest.length ? 0 : total !== undefined ? cents(total - setTotal) : percentOf(restMarket, percent)
+  const paid = !rest.length ? setTotal : total ?? cents(setTotal + restPaid)
+  if (restPaid < 0) return { paid, problem: 'over' }
+  if (!lines.length || rest.some((l) => !l.marketEach)) return { paid }
+  const shared = rest.length ? allocate(rest.map((l) => ({ id: l.id, quantity: l.quantity, marketEach: l.marketEach! })), restPaid) : []
+  if (!shared) return { paid }
+  const fixed = set.map((l) => ({ id: l.id, unitCost: l.paidEach!, lineCost: l.paidEach! * l.quantity, lineMarket: (l.marketEach ?? 0) * l.quantity }))
+  return { paid, shares: [...shared, ...fixed] }
+}
+
 /** Cents of `percent` of `market`, as the bundle pay suggestion and trade unit cost use. */
 export function percentOf(market: number, percent: number, cap = 300): number {
   if (market <= 0 || percent <= 0) return 0

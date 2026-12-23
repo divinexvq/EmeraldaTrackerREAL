@@ -12,7 +12,7 @@ import { newID, Observable, plural } from './util'
 
 export interface SearchSuggestion { kind: 'pokemon' | 'set' | 'owned' | 'recent'; title: string; detail: string }
 
-export interface BundleLine { id: string; card: RemoteCard; variant: string; quantity: number; estimate?: number; condition?: string; grade?: string; photoPaths?: string[]; scanKey?: string }
+export interface BundleLine { id: string; card: RemoteCard; variant: string; quantity: number; estimate?: number; condition?: string; grade?: string; photoPaths?: string[]; scanKey?: string; /** What this card cost, typed by hand, each. */ paidEach?: number }
 export interface TradeLine { id: string; card: RemoteCard; variant: string; quantity: number; estimate?: number; condition?: string }
 export interface TradeOffer { id: string; quantity: number; estimate?: number }
 

@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, CheckCircle2, Circle, FolderPlus, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { priceHistory, sparkline, traceable } from '../engine/history'
 import { conditionLabel, library } from '../engine/library'
-import { ListPrice, PortfolioMath } from '../engine/math'
+import { allocate, ListPrice, percentOf, PortfolioMath } from '../engine/math'
 import { INVENTORY_SORTS, InventorySort, Lot, lotNumberLabel, VariantName } from '../engine/models'
 import { session } from '../engine/session'
 import { Money, settings } from '../engine/settings'
 import { sound } from '../engine/sound'
 import { plural } from '../engine/util'
-import { CardThumb, EmptyState, GainText, Menu, Modal, Select, Sparkline, Stepper, useStores } from './common'
+import { CardThumb, EmptyState, GainText, Menu, Modal, Select, SlidingPills, Sparkline, Stepper, useStores } from './common'
 import { ChangeLotCard } from './ChangeCard'
 import { SellBundleSheet } from './Sheets'
 import { PriceLabelSheet } from './Labels'
@@ -25,6 +25,7 @@ export function Inventory() {
   const [managing, setManaging] = useState(false)
   const [moving, setMoving] = useState<string[] | null>(null)
   const [changing, setChanging] = useState<Lot | null>(null)
+  const [paying, setPaying] = useState<string[] | null>(null)
   const [width, setWidth] = useState(1200)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -102,6 +103,7 @@ export function Inventory() {
                   session.showBanner(`Added ${lots.length} ${plural(lots.length, 'card', 'cards')} to the eBay list.`, false, 'coin')
                 }}>List on eBay</button>
                 <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setMoving([...chosen])}>Move to…</button>
+                <button className="btn small no-drag" disabled={!chosen.size} onClick={() => setPaying([...chosen])}>Price paid…</button>
                 <button className="btn small danger no-drag" disabled={!chosen.size} onClick={() => setRemovingChosen(true)}>Remove</button>
                 <button className="btn small gold no-drag" disabled={chosen.size < 2} onClick={() => setSellingBundle(true)}>Sell as bundle</button>
               </>
@@ -197,6 +199,7 @@ export function Inventory() {
                             <button onClick={() => { close(); session.set('sellLotID', lot.id) }}>Sell…</button>
                             <button onClick={() => { close(); setChanging(lot) }}>Change card…</button>
                             <button onClick={() => { close(); setMoving([lot.id]) }}>Move to collection…</button>
+                            <button onClick={() => { close(); setPaying([lot.id]) }}>Change price paid…</button>
                             {library.bundleMates(lot.id).length > 1 && <button onClick={() => { close(); setSelecting(true); setChosen(new Set(library.bundleMates(lot.id).map((l) => l.id))) }}>Select its whole bundle ({library.bundleMates(lot.id).length})</button>}
                             <button onClick={() => { close(); setLabelLots([lot]) }}>Print label (price / SKU)…</button>
                             <button onClick={() => { close(); listings.addLot(lot, session.price(lot)); sound.play('coin'); session.showBanner('Added to the eBay list.', false, 'coin') }}>List on eBay</button>
@@ -220,6 +223,7 @@ export function Inventory() {
         setChosen(new Set([...chosen].filter((id) => left.has(id))))
       }} />}
       {moving && <MoveSheet lotIDs={moving} onClose={() => setMoving(null)} onDone={() => { setMoving(null); setChosen(new Set()); setSelecting(false) }} />}
+      {paying && <PaidSheet lotIDs={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); setChosen(new Set()); setSelecting(false) }} />}
       {changing && <ChangeLotCard lot={changing} onClose={() => setChanging(null)} />}
       {removingChosen && (() => {
         const lots = library.lots.filter((l) => chosen.has(l.id))
@@ -350,6 +354,50 @@ function CollectionsSheet({ onClose }: { onClose: () => void }) {
         <button className="btn gold" disabled={!name.trim()} onClick={create}><Plus size={14} /> Create</button>
       </div>
       <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Done</button></div>
+    </Modal>
+  )
+}
+
+/** Corrects what cards cost: the same price each, one total split between them, or a percent of market. */
+function PaidSheet({ lotIDs, onClose, onDone }: { lotIDs: string[]; onClose: () => void; onDone: () => void }) {
+  useStores(library, session, settings)
+  const lots = library.lots.filter((l) => lotIDs.includes(l.id))
+  const units = lots.reduce((n, l) => n + l.quantity, 0)
+  const before = lots.reduce((n, l) => n + l.averageCost * l.quantity, 0)
+  const [mode, setMode] = useState<'each' | 'total' | 'percent'>('each')
+  const [text, setText] = useState(lots.length === 1 && lots[0].averageCost > 0 ? settings.fromUSD(lots[0].averageCost).toFixed(2) : '')
+  const market = (l: Lot) => PortfolioMath.unitMarket(l, session.price(l)) ?? 0
+  const unpriced = lots.filter((l) => market(l) <= 0).length
+  const amount = parseFloat(text.replace(/[^0-9.]/g, ''))
+  const costs = (() => {
+    if (!Number.isFinite(amount) || amount < 0) return undefined
+    if (mode === 'each') return lots.map((l) => ({ id: l.id, unitCost: settings.toUSD(amount) }))
+    if (unpriced) return undefined
+    if (mode === 'percent') return lots.map((l) => ({ id: l.id, unitCost: percentOf(market(l), amount) }))
+    return allocate(lots.map((l) => ({ id: l.id, quantity: l.quantity, marketEach: market(l) })), settings.toUSD(amount))
+  })()
+  const after = costs?.reduce((n, c) => n + c.unitCost * lots.find((l) => l.id === c.id)!.quantity, 0)
+  const save = () => {
+    if (!costs) return
+    const changed = library.setCosts(costs)
+    sound.play('success')
+    session.showBanner(changed ? `Changed the price paid for ${units} ${plural(units, 'card', 'cards')}.` : 'That’s already what they cost.', false, 'success')
+    onDone()
+  }
+  return (
+    <Modal onClose={onClose}>
+      <h2>Price paid</h2>
+      <div className="caption">{lots.length === 1 ? `${lots[0].name}${units > 1 ? ` × ${units}` : ''}` : `${units} ${plural(units, 'card', 'cards')} selected`}. Copies you’ve already sold keep the cost they were sold with.</div>
+      <SlidingPills<'each' | 'total' | 'percent'> items={[{ id: 'each', title: units > 1 ? 'Same price each' : 'Price' }, ...(units > 1 ? [{ id: 'total' as const, title: 'Total, split by market' }] : []), { id: 'percent', title: '% of market' }]} value={mode} onChange={(m) => { setMode(m); setText('') }} />
+      <div className="form-row"><label>{mode === 'each' ? 'Paid each' : mode === 'total' ? `Paid for all ${units}` : 'Percent of market'}</label>
+        <input autoFocus key={mode} className="money-input" inputMode="decimal" placeholder={mode === 'percent' ? '80%' : `${Money.symbol()}0.00`} value={text} onFocus={(e) => e.target.select()} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      </div>
+      {mode !== 'each' && unpriced > 0 && <div className="small down">{unpriced} {plural(unpriced, 'card has', 'cards have')} no market price, so this can’t be worked out. Use “{units > 1 ? 'Same price each' : 'Price'}”.</div>}
+      <div className="stat"><span>Total cost</span><span className="num">{Money.usd(before)}{after !== undefined && <> → <b>{Money.usd(after)}</b></>}</span></div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn gold" disabled={!costs} onClick={save}>Save</button>
+      </div>
     </Modal>
   )
 }

@@ -7,7 +7,7 @@ const store = new Map<string, string>()
 
 const { bridge } = await import('../src/engine/bridge')
 const { Library } = await import('../src/engine/library')
-const { allocate, ListPrice, PortfolioMath, percentOf, ShowMath } = await import('../src/engine/math')
+const { allocate, bundleCosts, ListPrice, PortfolioMath, percentOf, ShowMath } = await import('../src/engine/math')
 const { parseSearch, productToCard, productIDIn } = await import('../src/engine/tcgplayer')
 const { SetIndex } = await import('../src/engine/catalog')
 const { canonical } = await import('../src/engine/sync')
@@ -230,5 +230,28 @@ describe('price history', () => {
 describe('sync encoding', () => {
   it('hashes records the same whatever the key order', () => {
     expect(canonical({ b: 1, a: { d: 2, c: [1, 2] }, e: undefined })).toBe('{"a":{"c":[1,2],"d":2},"b":1}')
+  })
+})
+
+describe('what each card in a bundle cost', () => {
+  const lines = [{ id: 'a', quantity: 1, marketEach: 10 }, { id: 'b', quantity: 2, marketEach: 5 }, { id: 'c', quantity: 1, marketEach: 20 }]
+  const cost = (r: ReturnType<typeof bundleCosts>) => Object.fromEntries((r.shares ?? []).map((s) => [s.id, s.unitCost]))
+  it('shares by market when nothing is typed', () => {
+    expect(cost(bundleCosts(lines, 80))).toEqual({ a: 8, b: 4, c: 16 })
+  })
+  it('keeps a typed price and shares the rest of a bundle price', () => {
+    const typed = lines.map((l) => (l.id === 'c' ? { ...l, paidEach: 5 } : l))
+    expect(cost(bundleCosts(typed, 80, 25))).toEqual({ a: 10, b: 5, c: 5 })
+    const percent = bundleCosts(typed, 80)
+    expect(percent.paid).toBe(21)
+    expect(cost(percent)).toEqual({ a: 8, b: 4, c: 5 })
+  })
+  it('refuses typed prices above the bundle price, and adds up when every card is typed', () => {
+    expect(bundleCosts(lines.map((l) => (l.id === 'c' ? { ...l, paidEach: 30 } : l)), 80, 25)).toEqual({ paid: 25, problem: 'over' })
+    expect(bundleCosts(lines.map((l) => ({ ...l, paidEach: 1 })), 80, 25).paid).toBe(4)
+  })
+  it('a typed price is enough for a card with no market', () => {
+    expect(cost(bundleCosts([{ id: 'x', quantity: 1, paidEach: 0 }, lines[0]], 50))).toEqual({ x: 0, a: 5 })
+    expect(bundleCosts([{ id: 'x', quantity: 1 }], 50).shares).toBeUndefined()
   })
 })

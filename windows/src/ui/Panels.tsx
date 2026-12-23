@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { library } from '../engine/library'
-import { allocate, percentOf, Share } from '../engine/math'
+import { bundleCosts, percentOf } from '../engine/math'
 import { cardSubtitle, conditionPrice, priceMap, resolveCondition, resolveGrade, SLAB_GRADES, SlabGrade, VariantName, CardCondition, NEAR_MINT, storedCondition } from '../engine/models'
 import { BundleLine, publishedMarket, session, TradeLine, TradeOffer } from '../engine/session'
 import { cardFields, labels, lotFields } from '../engine/labelstore'
@@ -192,10 +192,11 @@ export function BundleColumn() {
   }
   const marketTotal = session.bundleLines.reduce((s, l) => s + (basis(l) ?? 0) * l.quantity, 0)
   const suggested = percentOf(marketTotal, percent)
-  const paid = session.bundlePaidCustom ? session.bundlePaid : suggested
-  const shares: Share[] | undefined = session.bundleLines.every((l) => basis(l) !== undefined) ? session.bundleLines.map((l) => ({ id: l.id, quantity: l.quantity, marketEach: basis(l)! })) : undefined
-  const allocation = shares ? allocate(shares, paid) : undefined
-  const ready = !!allocation && session.bundleLines.length > 0
+  const costs = bundleCosts(session.bundleLines.map((l) => ({ id: l.id, quantity: l.quantity, marketEach: basis(l), paidEach: l.paidEach })), percent, session.bundlePaidCustom ? session.bundlePaid : undefined)
+  const { paid, shares: allocation } = costs
+  const anySet = session.bundleLines.some((l) => l.paidEach !== undefined)
+  const slabsPriced = session.bundleLines.every((l) => resolveGrade(l.grade) === 'Raw' || basis(l) !== undefined)
+  const ready = !!allocation && slabsPriced && session.bundleLines.length > 0
 
   const save = () => {
     if (!allocation) return
@@ -236,7 +237,7 @@ export function BundleColumn() {
       <div className="col" style={{ padding: '42px 16px 16px', gap: 14, flex: 1, overflow: 'auto' }}>
         <div>
           <div style={{ font: '600 20px var(--display)' }}>Bundle</div>
-          <div className="caption" style={{ marginTop: 4 }}>Each card’s cost is its share of the bundle’s market, times what you pay. That pay amount follows a percent of market until you type a bundle price, which then overrides the percent. For a PSA card, type its current market. TCGPlayer does not price slabs.</div>
+          <div className="caption" style={{ marginTop: 4 }}>Each card’s cost is its share of the bundle’s market, times what you pay, unless you type what it cost. That pay amount follows a percent of market until you type a bundle price, which then overrides the percent. For a PSA card, type its current market. TCGPlayer does not price slabs.</div>
         </div>
         <Stepper value={percent} min={0} max={150} step={5} onChange={(v) => settings.setPercent('bundlePercent', v)} label={<span style={{ fontWeight: 600 }}>Pay at {Math.round(percent)}% of market</span>} />
         <div className="card col" style={{ gap: 8 }}>
@@ -247,6 +248,8 @@ export function BundleColumn() {
               <button className="link gold" onClick={() => session.update((s) => { s.bundlePaidCustom = false })}>Use percent</button>
             </div>
           )}
+          {costs.problem === 'over' ? <div className="small down">The prices you typed for single cards add up to more than this. Raise the bundle price or lower theirs.</div>
+            : anySet && <div className="tiny faint">Includes the cards you typed a price for. The others share the rest by market.</div>}
           <div className="stat"><span>Market value</span><span className="num" style={{ fontWeight: 600 }}>{Money.usd(marketTotal)}</span></div>
         </div>
         {!session.bundleLines.length && <div className="caption">Search for a card, or identify photos, then choose Add to bundle.</div>}
@@ -279,7 +282,13 @@ export function BundleColumn() {
               <div className="form-row"><label>{graded ? 'Slab market' : publishedMarket(line.card, line.variant) === undefined ? 'Market' : 'Market override'}</label>
                 <MoneyField usd={market ?? 0} onChange={(v) => session.updateBundleLine(line.id, (l) => ({ ...l, estimate: v > 0 ? v : undefined }))} />
               </div>
-              {graded && <div className="tiny faint">Type this slab’s current market. Paid is its share of the bundle price.</div>}
+              {graded && <div className="tiny faint">Type this slab’s current market. Paid is its share of the bundle price, unless you type it.</div>}
+              <div className="form-row"><label title="Type what this card cost. The others share the rest of the bundle price.">Paid each</label>
+                <div className="row" style={{ gap: 8 }}>
+                  {line.paidEach !== undefined && <button className="link gold" title="Go back to its share of the bundle price" onClick={() => session.updateBundleLine(line.id, (l) => ({ ...l, paidEach: undefined }))}>Use share</button>}
+                  <MoneyField usd={line.paidEach ?? share?.unitCost ?? 0} onChange={(v) => session.updateBundleLine(line.id, (l) => ({ ...l, paidEach: v }))} />
+                </div>
+              </div>
             </div>
           )
         })}

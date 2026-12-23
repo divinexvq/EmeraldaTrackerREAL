@@ -565,6 +565,20 @@ export class Library extends Observable {
     this.scheduleSnapshot()
   }
 
+  /** Corrects what several lots cost, each copy. */
+  setCosts(costs: { id: string; unitCost: number }[]): number {
+    const next = new Map(costs.filter((c) => c.unitCost >= 0 && Number.isFinite(c.unitCost)).map((c) => [c.id, c.unitCost]))
+    let changed = 0
+    this.lots = this.lots.map((l) => {
+      const cost = next.get(l.id)
+      if (cost === undefined || Math.abs(l.averageCost - cost) <= 0.0001) return l
+      changed++
+      return { ...l, averageCost: cost }
+    })
+    if (changed) { this.save(); this.scheduleSnapshot() }
+    return changed
+  }
+
   setOverride(id: string, price: number | undefined) {
     const index = this.lots.findIndex((l) => l.id === id)
     if (index < 0 || (price !== undefined && price < 0)) return

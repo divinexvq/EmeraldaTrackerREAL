@@ -199,6 +199,7 @@ export function MoneyField({ usd, onChange, wide = false, plain = false, placeho
   const [focused, setFocused] = useState(false)
   useEffect(() => { if (!focused) setText(display()) }, [usd, settings.displayCode, settings.version])
   const commit = () => {
+    if (text === display()) return // only looked at: don't let rounding to cents change it
     const amount = parseFloat(text.replace(/[^0-9.]/g, ''))
     const next = Number.isFinite(amount) ? settings.toUSD(amount) : 0
     if (Math.abs(next - usd) > 0.0001) onChange(next)
