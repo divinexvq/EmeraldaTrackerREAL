@@ -2,7 +2,7 @@ import { bridge } from './bridge'
 import { coreName } from './catalog'
 import { bestPrice, CardCondition, priceMap, RemoteCard, SlabGrade, VariantName, SLAB_GRADES } from './models'
 import { couldBeFirstEdition, Edition, editionVariant, isEditionVariant, withEditionKey, withEditions } from './editions'
-import { listings, sharePhotos } from './listings'
+import { listings, scanSaved, sharePhotos } from './listings'
 import { scanner } from './scanner'
 import { session } from './session'
 import { settings } from './settings'
@@ -276,7 +276,6 @@ export interface ScanCard {
   candidates: RemoteCard[]
   chosenID?: string
   matching: boolean
-  actions: Set<string>
   matches?: CardMatch[]
   corners?: Quad
   photoPaths: string[]
@@ -671,7 +670,7 @@ class ScanStore extends Observable {
         language: m.card.jp ? 'Japanese' : 'English', confidence: m.confidence === 'alternative' ? 'low' : m.confidence,
         bounding_box: box, notes: `Recognised offline (${m.inliers} matching points).`
       }
-      const card: ScanCard = { id: newID(), photoID: id, read, crop: rgbToDataURL(f.view), candidates: [], matching: true, actions: new Set(), matches: f.matches, corners: f.corners, photoPaths: [] }
+      const card: ScanCard = { id: newID(), photoID: id, read, crop: rgbToDataURL(f.view), candidates: [], matching: true, matches: f.matches, corners: f.corners, photoPaths: [] }
       this.cards.set(card.id, card)
       ids.push(card.id)
     }
@@ -789,7 +788,7 @@ class ScanStore extends Observable {
       const image = this.images.get(id)
       const ids: string[] = []
       for (const read of result.cards) {
-        const card: ScanCard = { id: newID(), photoID: id, read, crop: image ? crop(image, read.bounding_box) : undefined, candidates: [], matching: true, actions: new Set(), photoPaths: [] }
+        const card: ScanCard = { id: newID(), photoID: id, read, crop: image ? crop(image, read.bounding_box) : undefined, candidates: [], matching: true, photoPaths: [] }
         this.cards.set(card.id, card)
         ids.push(card.id)
       }
@@ -888,11 +887,19 @@ class ScanStore extends Observable {
     sound.play('select')
   }
 
-  mark(cardID: string, action: string) {
-    const scan = this.cards.get(cardID)
-    if (!scan) return
-    this.patchCard(cardID, { actions: new Set([...scan.actions, action]) })
+  // Where a card is now, looked up rather than remembered: a cancelled bundle or a removed line frees its cards again.
+  inBundle(card: ScanCard): boolean {
+    const key = this.keyOf(card)
+    return session.bundleLines.some((l) => l.scanKey === key)
   }
+  inCollection(card: ScanCard): boolean { return scanSaved(this.keyOf(card)) }
+  onEbayList(card: ScanCard): boolean {
+    const key = this.keyOf(card)
+    return listings.drafts.some((d) => d.scanKey === key)
+  }
+
+  /** Recognised cards that can still go in the bundle. */
+  get toBundle(): ScanCard[] { return this.allCards.filter((c) => chosenCard(c) && !this.inBundle(c) && !this.inCollection(c)) }
 
   spreadsheet(): string {
     const cell = (text?: string) => `"${(text ?? '').replace(/"/g, '""')}"`

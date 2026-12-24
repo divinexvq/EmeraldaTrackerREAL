@@ -90,6 +90,11 @@ export function linkScan(lotID: string, scanKey: string | undefined, paths: stri
   }
 }
 
+/** Whether a scanned card has been saved to inventory and is still there, or was sold from it. */
+export function scanSaved(scanKey: string): boolean {
+  return [...lotScans].some(([lot, key]) => key === scanKey && (library.lots.some((l) => l.id === lot) || library.sales.some((s) => s.lotID === lot)))
+}
+
 /** A scanned card's photos were saved, replaced or joined by its back: pass them on to everywhere that card has gone. */
 export function sharePhotos(scanKey: string, paths: string[]) {
   if (!paths.length) return

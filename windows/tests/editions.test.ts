@@ -10,7 +10,7 @@ const { productToCard } = await import('../src/engine/tcgplayer')
 const s = scans as any
 const product = (id: number, releaseDate: string, more = {}) => productToCard({ productId: id, productName: `Card ${id}`, setName: 'Jungle', setId: 1, rarityName: 'Holo Rare', productLineName: 'Pokemon', marketPrice: 50, foilOnly: true, customAttributes: { number: '1/64', releaseDate }, ...more } as any)
 const series = (variant: string, market: number, condition = 'Near Mint') => ({ variant, condition, language: 'English', totalSold: 1, points: [{ date: 1, market: 1, sold: 1 }, { date: 2, market, sold: 1 }] })
-const add = (id: string, card: any, variant?: string) => { s.photos = [...s.photos, { id: 'p' + id, name: '', status: { kind: 'done' }, cardIDs: [id], scan: { side: 'front' } }]; s.cards.set(id, { id, photoID: 'p' + id, read: { name: card.name, variant }, candidates: [card], chosenID: card.id, matching: false, actions: new Set(), photoPaths: [] }) }
+const add = (id: string, card: any, variant?: string) => { s.photos = [...s.photos, { id: 'p' + id, name: '', status: { kind: 'done' }, cardIDs: [id], scan: { side: 'front' } }]; s.cards.set(id, { id, photoID: 'p' + id, read: { name: card.name, variant }, candidates: [card], chosenID: card.id, matching: false, photoPaths: [] }) }
 const settled = (id: string) => vi.waitFor(() => expect(s.cards.get(id).pricing).toBeFalsy())
 let rows: any[] = []
 beforeEach(() => {

@@ -10,7 +10,7 @@ const { listingTitle } = await import('../src/engine/ebaycsv')
 const s = scans as any
 const remote = (id: string, name: string) => ({ id, name, number: '097', rarity: 'Illustration Rare', set: { id: 'x', name: 'ME02: Phantasmal Flames', printedTotal: 94 }, images: {}, tcgplayer: { prices: { holofoil: { market: 5 } } } }) as any
 const page = (id: string, side: string, more = {}) => ({ id, name: `Scan ${id}`, source: `src-${id}`, preview: '', width: 1, height: 1, tokens: 0, status: { kind: 'done' }, cardIDs: [], full: `data:image/jpeg;base64,${id}`, scan: { seq: 1, dir: 'D', borderMm: 0, dpi: 300, side, path: '' }, ...more })
-const card = (id: string, photoID: string, name: string) => { const c = { id, photoID, read: { name, number: '097/094' }, candidates: [remote(id, name)], chosenID: id, matching: false, actions: new Set(), photoPaths: [] }; s.cards.set(id, c); return c }
+const card = (id: string, photoID: string, name: string) => { const c = { id, photoID, read: { name, number: '097/094' }, candidates: [remote(id, name)], chosenID: id, matching: false, photoPaths: [] }; s.cards.set(id, c); return c }
 const settle = async (id: string) => vi.waitFor(() => expect(s.photos.find((p: any) => p.id === id).status.kind).toBe('done'))
 
 beforeEach(() => {
@@ -73,4 +73,25 @@ test('titles say the number once; Japanese sets are Japanese', () => {
   expect(t).toBe('Pokemon Dewgong 097/094 Phantasmal Flames English Illustration Rare')
   for (const x of ['SV11W: White Flare', 'M4: Ninja Spinner', 'S12a: VSTAR Universe']) expect(isJapaneseProduct('?', x)).toBe(true)
   for (const x of ['SV: White Flare', 'ME05: Pitch Black', 'ME: Ascended Heroes', 'SV08: Surging Sparks', 'SWSH09: Brilliant Stars', 'SM - Burning Shadows']) expect(isJapaneseProduct('?', x)).toBe(false)
+})
+
+test('cancelling a bundle, or removing a line, lets its scanned cards be added again; saved cards stay skipped', async () => {
+  const { library } = await import('../src/engine/library')
+  const names = () => scans.toBundle.map((c) => c.id)
+  s.photos = ['c1', 'c2', 'c3'].map((c) => page('p' + c, 'front', { cardIDs: [c] }))
+  for (const c of ['c1', 'c2', 'c3']) card(c, 'p' + c, c)
+  const put = (id: string) => session.addToBundle(remote(id, id), undefined, undefined, { scanKey: scans.keyOf(s.cards.get(id)) })
+  for (const c of ['c1', 'c2', 'c3']) put(c)
+  expect(names()).toEqual([])
+  session.closeBundle()
+  expect(names()).toEqual(['c1', 'c2', 'c3'])
+  put('c1'); put('c2')
+  session.bundleLines = session.bundleLines.slice(1)
+  expect(names()).toEqual(['c1', 'c3'])
+  session.closeBundle()
+  library.lots = [{ id: 'L1' } as any]; library.sales = []
+  linkScan('L1', scans.keyOf(s.cards.get('c1')), [])
+  expect(names()).toEqual(['c2', 'c3'])
+  library.lots = [] // removed from inventory, not sold
+  expect(names()).toEqual(['c1', 'c2', 'c3'])
 })
