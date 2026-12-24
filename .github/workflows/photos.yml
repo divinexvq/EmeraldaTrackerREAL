@@ -1,0 +1,36 @@
+name: Upload eBay photos
+on:
+  push:
+    branches: [ebay-photos-temp]
+permissions:
+  contents: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload and check
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          HOST: https://emeralda-sync.emeraldaemporium.workers.dev
+        run: |
+          bad=0
+          for f in photos/*.jpg; do
+            link=""
+            for try in 1 2 3; do
+              answer=$(curl -s --max-time 60 -X POST "$HOST/v1/photos" -H "Authorization: Bearer $SYNC_TOKEN" -H "Content-Type: image/jpeg" --data-binary "@$f")
+              link=$(jq -r '.url // empty' <<<"$answer" 2>/dev/null)
+              [ -n "$link" ] && break
+              echo "try $try $f: $(jq -r '.error // "no answer"' <<<"$answer" 2>/dev/null)"; sleep $((try*3))
+            done
+            [ -z "$link" ] && { echo "FAILED $f"; bad=1; continue; }
+            ok=no
+            for wait in 0 3 8 20 40; do
+              sleep $wait
+              curl -s --max-time 30 "$link" -o got.jpg
+              cmp -s got.jpg "$f" && { ok=yes; break; }
+            done
+            echo "LINK $(basename "$f" .jpg) $link checked=$ok"
+          done
+          exit $bad
